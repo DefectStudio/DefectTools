@@ -42,6 +42,10 @@
 			"Enabled": true
 		},
 		{
+			"Name": "SequencerScripting",
+			"Enabled": true
+		},
+		{
 			"Name": "NiagaraSimCaching",
 			"Enabled": true
 		}
