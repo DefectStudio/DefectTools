@@ -4,10 +4,12 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 from portable_pipe_tools.show_manager.shot_manager_core import (
     COLUMN_TITLES,
     EDL_EMPTY_DISPLAY,
+    ShotManagerApp,
     ShotRow,
     apply_edl_sequence_comparison,
     build_updated_sequence_manifest,
@@ -22,16 +24,16 @@ from portable_pipe_tools.show_manager.shot_manager_core import (
 
 
 def _shot_row(shot_name: str, order: int, is_active: bool) -> ShotRow:
-    shot_number = int(shot_name.rsplit("_", 1)[-1])
+    sequence_name, major_number, minor_number = shot_name.split("_")
     return ShotRow(
         order=order,
-        sequence="JNG",
+        sequence=sequence_name,
         shot_name=shot_name,
-        shot_path=Path("JNG") / shot_name,
-        section_number=0,
-        shot_number=shot_number,
+        shot_path=Path(sequence_name) / shot_name,
+        section_number=int(major_number),
+        shot_number=int(minor_number),
         is_active=is_active,
-        manifest_path=Path("jng_sequence_shots_manifest.json"),
+        manifest_path=Path(f"{sequence_name.lower()}_sequence_shots_manifest.json"),
         source="manifest",
     )
 
@@ -144,6 +146,7 @@ class ShotManagerEdlTests(unittest.TestCase):
         self.assertEqual("Director Edit", edl_import.timeline_name)
         self.assertEqual(
             [
+                "JNG_000_9999",
                 "TIC_000_0825",
                 "JNG_000_0050",
                 "JNG_000_0100",
@@ -152,13 +155,153 @@ class ShotManagerEdlTests(unittest.TestCase):
             [occurrence.shot_name for occurrence in edl_import.occurrences],
         )
         self.assertEqual(
-            [(5, 10), (7, 17), (2, 12), (22, 32)],
+            [(None, None), (5, 10), (7, 17), (2, 12), (22, 32)],
             [
                 (occurrence.source_in, occurrence.source_out)
                 for occurrence in edl_import.occurrences
             ],
         )
         self.assertEqual(("Reference Slate.mp4",), edl_import.unrecognized_clip_names)
+
+    def test_parse_preserves_major_minor_ids_and_name_matching_rules(self) -> None:
+        clip_names = [
+            "100_pvp_015_0300_beauty_v001.mp4",
+            "PVP_020_0050.Layer1.mp4",
+            "PVP_021_0125.mp4",
+            "PVP_021_12345.mp4",
+            "p3p_015_0300.mp4",
+            "APVP_015_0300.mp4",
+            "9PVP_015_0300.mp4",
+            "PVP_15_0300.mp4",
+            "PVP_015_300.mp4",
+        ]
+        clip_xml = [
+            f"<clipitem><name>{name}</name><start>{index * 10}</start>"
+            f"<end>{index * 10 + 10}</end></clipitem>"
+            for index, name in enumerate(clip_names)
+        ]
+        clip_xml.extend([
+            "<clipitem><name>Renamed clip</name><start>100</start><end>110</end>"
+            "<file><name>PVP_022_0001_beauty.mp4</name></file></clipitem>",
+            "<clipitem><name>Another renamed clip</name><start>110</start><end>120</end>"
+            "<file><pathurl>file://server/PVP_023_0002/beauty.mp4</pathurl></file></clipitem>",
+        ])
+        xml_text = (
+            "<xmeml><sequence><name>Edit</name><media><video><track>"
+            + "".join(clip_xml)
+            + "</track></video></media></sequence></xmeml>"
+        )
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            xml_path = Path(temporary_directory) / "edit.xml"
+            xml_path.write_text(xml_text, encoding="utf-8")
+            edl_import = parse_resolve_edl_xml(xml_path)
+
+        self.assertEqual([
+            "PVP_015_0300", "PVP_020_0050", "PVP_021_0125",
+            "PVP_021_12345", "P3P_015_0300", "PVP_022_0001", "PVP_023_0002",
+        ], [occurrence.shot_name for occurrence in edl_import.occurrences])
+        self.assertEqual(clip_names[0], edl_import.occurrences[0].source_name)
+        self.assertEqual(tuple(clip_names[5:]), edl_import.unrecognized_clip_names)
+
+    def test_parse_selects_one_timeline_by_all_enabled_tracks_with_stable_ties(self) -> None:
+        xml_text = """<xmeml>
+<sequence><name>Other Edit</name><media><video><track>
+<clipitem><name>PVP_001_0001.mp4</name><start>0</start><end>10</end></clipitem>
+<clipitem><name>PVP_001_0002.mp4</name><start>10</start><end>20</end></clipitem>
+<clipitem><name>PVP_001_0003.mp4</name><start>20</start><end>30</end></clipitem>
+<clipitem><name>Other edit slate.mp4</name><start>30</start><end>40</end></clipitem>
+</track></video></media></sequence>
+<sequence><name>Chosen Edit</name><media><video>
+<track>
+<clipitem><name>PVP_020_0050.mp4</name><start>10</start><end>20</end></clipitem>
+<clipitem><name>PVP_015_0300.mp4</name><start>10</start><end>20</end></clipitem>
+<clipitem><name>PVP_099_9999.mp4</name><start>0</start><end>5</end><enabled>FALSE</enabled></clipitem>
+<clipitem><name>Disabled clip slate.mp4</name><start>20</start><end>30</end><enabled>NO</enabled></clipitem>
+</track>
+<track>
+<clipitem><name>PVP_021_0050.mp4</name><start>10</start><end>20</end></clipitem>
+<clipitem><name>PVP_016_0050.mp4</name><start>10</start><end>15</end></clipitem>
+<clipitem><name>PVP_021_0125.mp4</name><start>0</start><end>10</end></clipitem>
+<clipitem><name>Chosen slate.mp4</name><start>20</start><end>30</end></clipitem>
+</track>
+<track><enabled>FALSE</enabled>
+<clipitem><name>PVP_099_0001.mp4</name><start>0</start><end>10</end></clipitem>
+<clipitem><name>PVP_099_0002.mp4</name><start>10</start><end>20</end></clipitem>
+<clipitem><name>PVP_099_0003.mp4</name><start>20</start><end>30</end></clipitem>
+<clipitem><name>PVP_099_0004.mp4</name><start>30</start><end>40</end></clipitem>
+<clipitem><name>PVP_099_0005.mp4</name><start>40</start><end>50</end></clipitem>
+<clipitem><name>Disabled track slate.mp4</name><start>50</start><end>60</end></clipitem>
+</track>
+</video></media></sequence></xmeml>"""
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            xml_path = Path(temporary_directory) / "edit.xml"
+            xml_path.write_text(xml_text, encoding="utf-8")
+            edl_import = parse_resolve_edl_xml(xml_path)
+
+        self.assertEqual("Chosen Edit", edl_import.timeline_name)
+        self.assertEqual([
+            "PVP_021_0125", "PVP_016_0050", "PVP_020_0050", "PVP_015_0300", "PVP_021_0050",
+        ], [occurrence.shot_name for occurrence in edl_import.occurrences])
+        self.assertEqual([1, 2, 3, 4, 5], [occurrence.edit_index for occurrence in edl_import.occurrences])
+        self.assertEqual(("Chosen slate.mp4",), edl_import.unrecognized_clip_names)
+
+    def test_multitrack_major_minor_proposal_preserves_distinct_shots_and_export_ranges(self) -> None:
+        xml_text = """<xmeml><sequence><name>PVP Edit</name><media><video>
+<track>
+<clipitem><name>PVP_015_0300.mp4</name><start>10</start><end>30</end><in>50</in><out>70</out></clipitem>
+<clipitem><name>PVP_020_0050.mp4</name><start>30</start><end>60</end><in>10</in><out>40</out></clipitem>
+</track>
+<track>
+<clipitem><name>PVP_021_0050.mp4</name><start>0</start><end>20</end><in>20</in><out>40</out></clipitem>
+<clipitem><name>PVP_015_0300.mp4</name><start>15</start><end>40</end><in>90</in><out>115</out></clipitem>
+<clipitem><name>PVP_021_0125.mp4</name><start>60</start><end>80</end><in>5</in><out>25</out></clipitem>
+</track></video></media></sequence></xmeml>"""
+        rows = [
+            _shot_row("PVP_015_0300", 900, False),
+            _shot_row("PVP_020_0050", 905, False),
+            _shot_row("PVP_021_0050", 910, False),
+            _shot_row("PVP_021_0125", 915, False),
+            _shot_row("PVP_022_0050", 920, True),
+        ]
+        for index, row in enumerate(rows, start=1):
+            row.start_frame = index * 1000 + 1
+            row.end_frame = index * 1000 + 200
+        manifest = {
+            "sequence_name": "PVP",
+            "shots": [
+                {
+                    "shot_name": row.shot_name,
+                    "order": row.order,
+                    "is_active": row.is_active,
+                    "start_frame": row.start_frame,
+                    "end_frame": row.end_frame,
+                }
+                for row in rows
+            ],
+        }
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            xml_path = Path(temporary_directory) / "edit.xml"
+            xml_path.write_text(xml_text, encoding="utf-8")
+            manifest_path = Path(temporary_directory) / "pvp_sequence_shots_manifest.json"
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            edl_import = parse_resolve_edl_xml(xml_path)
+            summary = apply_edl_sequence_comparison(rows, edl_import, "PVP", 201)
+            export_result = export_edl_updates_to_sequence_manifest(manifest_path, rows, "PVP")
+            updated = json.loads(export_result.output_path.read_text(encoding="utf-8"))
+            self.assertEqual(manifest, json.loads(manifest_path.read_text(encoding="utf-8")))
+
+        self.assertEqual([202, 203, 201, 204, 205], [row.edl_order for row in rows])
+        self.assertEqual([True, True, True, True, False], [row.edl_is_active for row in rows])
+        self.assertEqual(((1051, 1070), (1091, 1115)), rows[0].edl_frame_ranges)
+        self.assertEqual((4, 1, 1), (
+            summary.active_count, summary.inactive_count, summary.return_cut_count,
+        ))
+        self.assertEqual((), summary.missing_shot_names)
+        self.assertEqual([row.shot_name for row in rows], [shot["shot_name"] for shot in updated["shots"]])
+        self.assertEqual([202, 203, 201, 204, 205], [shot["order"] for shot in updated["shots"]])
+        self.assertEqual([
+            (1041, 1125), (2001, 2050), (3011, 3050), (4001, 4035), (5001, 5200),
+        ], [(shot["start_frame"], shot["end_frame"]) for shot in updated["shots"]])
 
     def test_per_sequence_proposal_numbers_active_then_inactive_shots(self) -> None:
         xml_text = """<xmeml><sequence><name>Edit</name><media><video><track>
@@ -235,6 +378,158 @@ class ShotManagerEdlTests(unittest.TestCase):
             apply_edl_sequence_comparison(
                 rows, edl_import, "JNG", 201, handle_frame_count=-1,
             )
+
+    def test_ignored_xml_shots_do_not_take_orders_or_block_export(self) -> None:
+        xml_text = """<xmeml><sequence><name>Edit</name><media><video><track>
+<clipitem><name>JNG_000_6070.mp4</name><start>0</start><end>10</end><in>0</in><out>10</out></clipitem>
+<clipitem><name>JNG_000_0100.mp4</name><start>10</start><end>20</end><in>10</in><out>20</out></clipitem>
+<clipitem><name>Reference Slate.mp4</name><start>20</start><end>30</end></clipitem>
+<clipitem><name>JNG_000_6080.mp4</name><start>30</start><end>40</end></clipitem>
+<clipitem><name>JNG_000_0050.mp4</name><start>40</start><end>50</end><in>5</in><out>15</out></clipitem>
+<clipitem><name>JNG_000_6070.mp4</name><start>50</start><end>60</end><in>20</in><out>30</out></clipitem>
+<clipitem><name>JNG_000_0100.mp4</name><start>60</start><end>70</end><in>30</in><out>40</out></clipitem>
+</track></video></media></sequence></xmeml>"""
+        rows = [
+            _shot_row("JNG_000_0050", 900, False),
+            _shot_row("JNG_000_0100", 905, False),
+            _shot_row("JNG_000_0150", 910, True),
+        ]
+        for row in rows:
+            row.start_frame = 1001
+            row.end_frame = 1100
+        manifest = {
+            "sequence_name": "JNG",
+            "shots": [
+                {
+                    "shot_name": row.shot_name,
+                    "order": row.order,
+                    "is_active": row.is_active,
+                    "start_frame": row.start_frame,
+                    "end_frame": row.end_frame,
+                }
+                for row in rows
+            ],
+        }
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            xml_path = Path(temporary_directory) / "edit.xml"
+            xml_path.write_text(xml_text, encoding="utf-8")
+            manifest_path = Path(temporary_directory) / "jng_sequence_shots_manifest.json"
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            for row in rows:
+                row.manifest_path = manifest_path
+            edl_import = parse_resolve_edl_xml(xml_path)
+            summary = apply_edl_sequence_comparison(rows, edl_import, "JNG", 201)
+
+            self.assertEqual([202, 201, 203], [row.edl_order for row in rows])
+            self.assertEqual([True, True, False], [row.edl_is_active for row in rows])
+            self.assertEqual(((1011, 1020), (1031, 1040)), rows[1].edl_frame_ranges)
+            self.assertEqual((1001, 1050), rows[1].edl_proposed_range)
+            self.assertEqual((2, 1, 1), (
+                summary.active_count, summary.inactive_count, summary.return_cut_count,
+            ))
+            self.assertEqual((201, 203), (summary.first_order, summary.last_order))
+            self.assertEqual(("JNG_000_6070", "JNG_000_6080"), summary.missing_shot_names)
+            self.assertEqual(("Reference Slate.mp4",), edl_import.unrecognized_clip_names)
+
+            app = object.__new__(ShotManagerApp)
+            app.current_shot_rows = rows
+            app.edl_import = edl_import
+            app.edl_comparison_summary = summary
+            app._get_single_selected_sequence = Mock(return_value="JNG")
+            app._rebuild_edl_comparison = Mock(return_value=summary)
+            app._render_shot_rows = Mock()
+            app._set_status = Mock()
+            for widget_name in (
+                "first_shot_number_entry", "import_edl_button",
+                "clear_edl_button", "export_sequence_json_button",
+            ):
+                setattr(app, widget_name, Mock())
+            for variable_name in (
+                "update_shot_order_var", "update_shot_active_var", "update_frame_range_var",
+            ):
+                setattr(app, variable_name, Mock(get=Mock(return_value=True)))
+
+            app._update_edl_control_states()
+            app.export_sequence_json_button.configure.assert_called_once_with(state="normal")
+            with patch(
+                "portable_pipe_tools.show_manager.shot_manager_core.messagebox"
+            ) as messagebox:
+                messagebox.askyesno.return_value = True
+                app._export_sequence_json()
+            messagebox.showwarning.assert_not_called()
+            messagebox.showerror.assert_not_called()
+            messagebox.askyesno.assert_called_once()
+            self.assertNotIn("Warning:", messagebox.askyesno.call_args.args[1])
+            updated = json.loads(
+                manifest_path.with_name("jng_sequence_shots_manifest_updated.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            self.assertEqual(manifest, json.loads(manifest_path.read_text(encoding="utf-8")))
+
+        self.assertEqual([row.shot_name for row in rows], [shot["shot_name"] for shot in updated["shots"]])
+        self.assertEqual([202, 201, 203], [shot["order"] for shot in updated["shots"]])
+        self.assertEqual([True, True, False], [shot["is_active"] for shot in updated["shots"]])
+        self.assertEqual((1001, 1050), (
+            updated["shots"][1]["start_frame"], updated["shots"][1]["end_frame"],
+        ))
+
+    def test_import_does_not_warn_about_ignored_editorial_clips(self) -> None:
+        xml_text = """<xmeml><sequence><name>Edit</name><media><video><track>
+<clipitem><name>JNG_000_6070.mp4</name><start>0</start><end>10</end></clipitem>
+<clipitem><name>JNG_000_0050.mp4</name><start>10</start><end>20</end></clipitem>
+<clipitem><name>Reference Slate.mp4</name><start>20</start><end>30</end></clipitem>
+</track></video></media></sequence></xmeml>"""
+        rows = [_shot_row("JNG_000_0050", 900, False)]
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            xml_path = Path(temporary_directory) / "edit.xml"
+            xml_path.write_text(xml_text, encoding="utf-8")
+            edl_import = parse_resolve_edl_xml(xml_path)
+            summary = apply_edl_sequence_comparison(rows, edl_import, "JNG", 201)
+            app = object.__new__(ShotManagerApp)
+            app.current_shot_rows = rows
+            app.edl_source_var = Mock()
+            app._get_single_selected_sequence = Mock(return_value="JNG")
+            app._rebuild_edl_comparison = Mock(return_value=summary)
+            app._set_status = Mock()
+            with patch(
+                "portable_pipe_tools.show_manager.shot_manager_core.filedialog.askopenfilename",
+                return_value=str(xml_path),
+            ), patch(
+                "portable_pipe_tools.show_manager.shot_manager_core.messagebox"
+            ) as messagebox:
+                app._import_resolve_edl()
+
+        self.assertEqual(("JNG_000_6070",), summary.missing_shot_names)
+        messagebox.showwarning.assert_not_called()
+        messagebox.showerror.assert_not_called()
+        self.assertEqual(("Reference Slate.mp4",), app.edl_import.unrecognized_clip_names)
+
+    def test_no_matching_xml_shots_still_makes_manifest_shots_inactive(self) -> None:
+        xml_text = """<xmeml><sequence><name>Edit</name><media><video><track>
+<clipitem><name>JNG_000_6070.mp4</name><start>0</start><end>10</end></clipitem>
+<clipitem><name>JNG_000_6070.mp4</name><start>10</start><end>20</end></clipitem>
+<clipitem><name>Reference Slate.mp4</name><start>20</start><end>30</end></clipitem>
+</track></video></media></sequence></xmeml>"""
+        rows = [
+            _shot_row("JNG_000_0050", 905, True),
+            _shot_row("JNG_000_0100", 900, True),
+        ]
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            xml_path = Path(temporary_directory) / "edit.xml"
+            xml_path.write_text(xml_text, encoding="utf-8")
+            edl_import = parse_resolve_edl_xml(xml_path)
+        summary = apply_edl_sequence_comparison(rows, edl_import, "JNG", 201)
+
+        self.assertEqual([202, 201], [row.edl_order for row in rows])
+        self.assertEqual([False, False], [row.edl_is_active for row in rows])
+        self.assertEqual([None, None], [row.edl_proposed_range for row in rows])
+        self.assertEqual((0, 2, 0), (
+            summary.active_count, summary.inactive_count, summary.return_cut_count,
+        ))
+        self.assertEqual((201, 202), (summary.first_order, summary.last_order))
+        self.assertEqual(("JNG_000_6070",), summary.missing_shot_names)
 
     def test_manifest_update_preserves_metadata_and_sets_both_active_fields(self) -> None:
         rows = [

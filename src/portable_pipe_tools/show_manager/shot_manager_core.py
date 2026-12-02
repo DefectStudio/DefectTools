@@ -46,7 +46,8 @@ COLUMN_TITLES = {
 }
 SHOT_NAME_RE = re.compile(r"^(?P<sequence>[A-Za-z0-9]{3})_(?P<section>\d{3})_(?P<shot>\d{4,})$")
 EDL_SHOT_NAME_RE = re.compile(
-    r"(?i)(?<![A-Z0-9])(?P<sequence>[A-Z]{3})_000_(?P<shot>\d{4})(?!\d)"
+    r"(?i)(?<![A-Z0-9])(?P<sequence>[A-Z0-9]{3})_"
+    r"(?P<section>\d{3})_(?P<shot>\d{4,})(?!\d)"
 )
 
 
@@ -366,7 +367,9 @@ def _extract_edl_shot_name(candidates: list[str]) -> tuple[str, str, str] | None
         if not match:
             continue
         sequence_name = match.group("sequence").upper()
-        shot_name = f"{sequence_name}_000_{match.group('shot')}"
+        shot_name = (
+            f"{sequence_name}_{match.group('section')}_{match.group('shot')}"
+        )
         return sequence_name, shot_name, source_name
     return None
 
@@ -381,6 +384,9 @@ def _read_edl_track(
         tuple[int, int, int, int | None, int | None, str, str, str]
     ] = []
     unrecognized: list[str] = []
+
+    if _xml_text(track, "enabled", "TRUE").upper() in ("FALSE", "0", "NO"):
+        return recognized, unrecognized
 
     for clip_index, clip_item in enumerate(_xml_children(track, "clipitem")):
         enabled_text = _xml_text(clip_item, "enabled", "TRUE").upper()
@@ -426,7 +432,7 @@ def _read_edl_track(
 
 
 def parse_resolve_edl_xml(xml_path: str | Path) -> ResolveEdlImport:
-    """Parse the picture track with the most recognizable Unreal shot clips."""
+    """Parse enabled picture tracks from the timeline with the most shot clips."""
     resolved_xml_path = _as_path(xml_path)
     if not resolved_xml_path.is_file():
         raise FileNotFoundError(f"Resolve XML file does not exist: {resolved_xml_path}")
@@ -444,9 +450,8 @@ def parse_resolve_edl_xml(xml_path: str | Path) -> ResolveEdlImport:
     if not sequence_nodes:
         raise ValueError("The XML does not contain an editable sequence.")
 
-    track_candidates: list[
+    sequence_candidates: list[
         tuple[
-            int,
             int,
             str,
             list[
@@ -458,40 +463,45 @@ def parse_resolve_edl_xml(xml_path: str | Path) -> ResolveEdlImport:
     for sequence_index, sequence_node in enumerate(sequence_nodes):
         timeline_name = _xml_text(sequence_node, "name", f"Sequence {sequence_index + 1}")
         video_node = _xml_child(_xml_child(sequence_node, "media"), "video")
-        for track_index, track in enumerate(_xml_children(video_node, "track")):
+        sequence_occurrences: list[
+            tuple[int, int, int, int | None, int | None, str, str, str]
+        ] = []
+        sequence_unrecognized: list[str] = []
+        for track in _xml_children(video_node, "track"):
             recognized, unrecognized = _read_edl_track(track)
-            track_candidates.append(
-                (
-                    sequence_index,
-                    track_index,
-                    timeline_name,
-                    recognized,
-                    unrecognized,
-                )
+            sequence_occurrences.extend(recognized)
+            sequence_unrecognized.extend(unrecognized)
+        sequence_candidates.append(
+            (
+                sequence_index,
+                timeline_name,
+                sequence_occurrences,
+                sequence_unrecognized,
             )
+        )
 
-    usable_tracks = [candidate for candidate in track_candidates if candidate[3]]
-    if not usable_tracks:
+    usable_sequences = [candidate for candidate in sequence_candidates if candidate[2]]
+    if not usable_sequences:
         raise ValueError(
-            "No enabled video clips containing names like TIC_000_0825 "
+            "No enabled video clips containing shot IDs like PVP_015_0300 "
             "were found in the XML."
         )
 
-    selected_track = max(
-        usable_tracks,
+    selected_sequence = max(
+        usable_sequences,
         key=lambda candidate: (
-            len(candidate[3]),
+            len(candidate[2]),
             -candidate[0],
-            -candidate[1],
         ),
     )
-    _sequence_index, _track_index, timeline_name, raw_occurrences, unrecognized = (
-        selected_track
+    _sequence_index, timeline_name, raw_occurrences, unrecognized = (
+        selected_sequence
     )
 
+    # Stable sorting preserves XML track and clip order when edit positions tie.
     ordered_occurrences = sorted(
         raw_occurrences,
-        key=lambda occurrence: (occurrence[0], occurrence[1], occurrence[2]),
+        key=lambda occurrence: (occurrence[0], occurrence[1]),
     )
     occurrences = tuple(
         EdlShotOccurrence(
@@ -539,7 +549,7 @@ def apply_edl_sequence_comparison(
     first_order: int,
     handle_frame_count: int = EDL_FRAME_HANDLE_COUNT,
 ) -> EdlComparisonSummary:
-    """Apply a preview-only per-sequence EDL proposal to loaded shot rows."""
+    """Preview EDL updates for manifest shots, ignoring other editorial clips."""
     clean_sequence_name = str(sequence_name or "").strip().upper()
     if not clean_sequence_name or clean_sequence_name == ALL_SEQUENCES_LABEL.upper():
         raise ValueError("Choose one sequence before building an EDL comparison.")
@@ -569,10 +579,20 @@ def apply_edl_sequence_comparison(
         for occurrence in edl_import.occurrences
         if occurrence.sequence == clean_sequence_name
     ]
+    missing_shot_names = tuple(dict.fromkeys(
+        occurrence.shot_name
+        for occurrence in sequence_occurrences
+        if occurrence.shot_name not in rows_by_name
+    ))
+    matched_occurrences = [
+        occurrence
+        for occurrence in sequence_occurrences
+        if occurrence.shot_name in rows_by_name
+    ]
     ordered_edl_shot_names: list[str] = []
     seen_edl_shot_names: set[str] = set()
     occurrences_by_shot_name: dict[str, list[EdlShotOccurrence]] = {}
-    for occurrence in sequence_occurrences:
+    for occurrence in matched_occurrences:
         occurrences_by_shot_name.setdefault(occurrence.shot_name, []).append(
             occurrence
         )
@@ -623,11 +643,6 @@ def apply_edl_sequence_comparison(
     for shot_row in sequence_rows:
         refresh_edl_proposed_range(shot_row, handle_frame_count)
 
-    missing_shot_names = tuple(
-        shot_name
-        for shot_name in ordered_edl_shot_names
-        if shot_name not in rows_by_name
-    )
     proposed_orders = [
         shot_row.edl_order
         for shot_row in sequence_rows
@@ -647,7 +662,7 @@ def apply_edl_sequence_comparison(
         inactive_count=sum(
             1 for shot_row in sequence_rows if shot_row.edl_is_active is False
         ),
-        return_cut_count=len(sequence_occurrences) - len(ordered_edl_shot_names),
+        return_cut_count=len(matched_occurrences) - len(ordered_edl_shot_names),
         missing_shot_names=missing_shot_names,
     )
 
@@ -1382,7 +1397,6 @@ class ShotManagerApp:
         can_export = (
             can_import
             and self.edl_comparison_summary is not None
-            and not self.edl_comparison_summary.missing_shot_names
         )
         self.first_shot_number_entry.configure(
             state="normal" if can_import else "disabled"
@@ -1516,26 +1530,23 @@ class ShotManagerApp:
             return
 
         warning_lines: list[str] = []
-        if summary.missing_shot_names:
-            warning_lines.append(
-                "EDL shots missing from the sequence manifest:\n"
-                + "\n".join(summary.missing_shot_names)
-            )
-        if self.edl_import.unrecognized_clip_names:
-            warning_lines.append(
-                f"Unrecognized enabled picture clips: "
-                f"{len(self.edl_import.unrecognized_clip_names)}"
-            )
         if summary.active_count == 0:
             warning_lines.append(
-                f"No {sequence_name} shots were found in the selected XML."
+                f"No {sequence_name} manifest shots were found in the selected XML."
             )
 
+        ignored_text = ""
+        if summary.missing_shot_names or self.edl_import.unrecognized_clip_names:
+            ignored_text = (
+                f" Ignored {len(summary.missing_shot_names)} shot(s) outside the manifest "
+                f"and {len(self.edl_import.unrecognized_clip_names)} other picture clip(s)."
+            )
         self._set_status(
             f"Resolve EDL preview for {sequence_name}: "
             f"{summary.active_count} active, {summary.inactive_count} inactive, "
             f"{summary.return_cut_count} return cut(s), proposed orders "
             f"{summary.first_order:03d}–{summary.last_order:03d}."
+            f"{ignored_text}"
         )
         if warning_lines:
             messagebox.showwarning(
@@ -1558,14 +1569,6 @@ class ShotManagerApp:
             messagebox.showerror("Shot Manager Error", str(error))
             return
 
-        if summary.missing_shot_names:
-            messagebox.showerror(
-                "Cannot Export Sequence JSON",
-                "These EDL shots are missing from the sequence manifest:\n\n"
-                + "\n".join(summary.missing_shot_names),
-            )
-            return
-
         manifest_paths = {
             shot_row.manifest_path
             for shot_row in self.current_shot_rows
@@ -1584,13 +1587,6 @@ class ShotManagerApp:
         update_active = bool(self.update_shot_active_var.get())
         update_frame_range = bool(self.update_frame_range_var.get())
 
-        warning_text = ""
-        if self.edl_import.unrecognized_clip_names:
-            warning_text = (
-                f"\n\nWarning: the picture track contains "
-                f"{len(self.edl_import.unrecognized_clip_names)} unrecognized "
-                "enabled clip(s)."
-            )
         order_export_text = (
             f"Use EDL order {summary.first_order:03d}–{summary.last_order:03d}"
             if update_order
@@ -1611,8 +1607,7 @@ class ShotManagerApp:
             f"Sequence: {summary.sequence}\n"
             f"Shot Order: {order_export_text}\n"
             f"Shot Active: {active_export_text}\n"
-            f"Frame Range: {frame_export_text}"
-            f"{warning_text}\n\n"
+            f"Frame Range: {frame_export_text}\n\n"
             "If the updated JSON already exists, it will be overwritten.",
         )
         if not confirmed:

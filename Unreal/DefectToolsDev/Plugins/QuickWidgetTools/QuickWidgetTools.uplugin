@@ -38,6 +38,10 @@
 			"Enabled": true
 		},
 		{
+			"Name": "EditorScriptingUtilities",
+			"Enabled": true
+		},
+		{
 			"Name": "NiagaraSimCaching",
 			"Enabled": true
 		}
