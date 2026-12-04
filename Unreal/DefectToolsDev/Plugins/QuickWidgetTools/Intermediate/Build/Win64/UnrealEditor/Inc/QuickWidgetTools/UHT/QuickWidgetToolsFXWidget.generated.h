@@ -21,7 +21,7 @@ PRAGMA_DISABLE_DEPRECATION_WARNINGS
 struct Z_Construct_UClass_UQuickWidgetToolsFXWidget_Statics;
 QUICKWIDGETTOOLS_API UClass* Z_Construct_UClass_UQuickWidgetToolsFXWidget(ETypeConstructPhase);
 
-#define FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsFXWidget_h_11_INCLASS_NO_PURE_DECLS \
+#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsFXWidget_h_11_INCLASS_NO_PURE_DECLS \
 private: \
 	friend struct ::Z_Construct_UClass_UQuickWidgetToolsFXWidget_Statics; \
 	friend QUICKWIDGETTOOLS_API UClass* ::Z_Construct_UClass_UQuickWidgetToolsFXWidget(ETypeConstructPhase); \
@@ -30,7 +30,7 @@ public: \
 	DECLARE_SERIALIZER(UQuickWidgetToolsFXWidget)
 
 
-#define FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsFXWidget_h_11_ENHANCED_CONSTRUCTORS \
+#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsFXWidget_h_11_ENHANCED_CONSTRUCTORS \
 	/** Standard constructor, called after all reflected properties have been initialized */ \
 	NO_API UQuickWidgetToolsFXWidget(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get()); \
 	/** Deleted move- and copy-constructors, should never be used */ \
@@ -42,12 +42,12 @@ public: \
 	NO_API virtual ~UQuickWidgetToolsFXWidget();
 
 
-#define FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsFXWidget_h_8_PROLOG
-#define FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsFXWidget_h_11_GENERATED_BODY \
+#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsFXWidget_h_8_PROLOG
+#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsFXWidget_h_11_GENERATED_BODY \
 PRAGMA_DISABLE_DEPRECATION_WARNINGS \
 public: \
-	FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsFXWidget_h_11_INCLASS_NO_PURE_DECLS \
-	FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsFXWidget_h_11_ENHANCED_CONSTRUCTORS \
+	FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsFXWidget_h_11_INCLASS_NO_PURE_DECLS \
+	FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsFXWidget_h_11_ENHANCED_CONSTRUCTORS \
 private: \
 PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
@@ -57,6 +57,6 @@ class UQuickWidgetToolsFXWidget;
 // ********** End Class UQuickWidgetToolsFXWidget **************************************************
 
 #undef CURRENT_FILE_ID
-#define CURRENT_FILE_ID FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsFXWidget_h
+#define CURRENT_FILE_ID FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsFXWidget_h
 
 PRAGMA_ENABLE_DEPRECATION_WARNINGS

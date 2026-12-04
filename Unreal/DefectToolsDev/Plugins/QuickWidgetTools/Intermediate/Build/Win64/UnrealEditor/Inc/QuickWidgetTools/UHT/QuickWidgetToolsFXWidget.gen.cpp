@@ -31,10 +31,14 @@ struct UHT_STATICS
 {
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
+#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** One-click FX utilities exposed through the Quick Widget Tools menu. */" },
+#endif
 		{ "IncludePath", "QuickWidgetToolsFXWidget.h" },
 		{ "ModuleRelativePath", "Public/QuickWidgetToolsFXWidget.h" },
+#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "One-click FX utilities exposed through the Quick Widget Tools menu." },
+#endif
 	};
 #endif // WITH_METADATA
 
@@ -109,14 +113,14 @@ UQuickWidgetToolsFXWidget::~UQuickWidgetToolsFXWidget() {}
 #ifdef UHT_STATICS
 #error UHT_STATICS already defined
 #endif
-#define UHT_STATICS Z_CompiledInDeferFile_FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsFXWidget_h__Script_QuickWidgetTools_Statics
+#define UHT_STATICS Z_CompiledInDeferFile_FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsFXWidget_h__Script_QuickWidgetTools_Statics
 struct UHT_STATICS
 {
 	static constexpr FClassRegisterCompiledInInfo ClassInfo[] = {
-		{ Z_Construct_UClass_UQuickWidgetToolsFXWidget, TEXT("UQuickWidgetToolsFXWidget"), &Z_Registration_Info_UClass_UQuickWidgetToolsFXWidget, CONSTRUCT_RELOAD_VERSION_INFO(FClassReloadVersionInfo, sizeof(UQuickWidgetToolsFXWidget), 3613860958U) },
+		{ Z_Construct_UClass_UQuickWidgetToolsFXWidget, TEXT("UQuickWidgetToolsFXWidget"), &Z_Registration_Info_UClass_UQuickWidgetToolsFXWidget, CONSTRUCT_RELOAD_VERSION_INFO(FClassReloadVersionInfo, sizeof(UQuickWidgetToolsFXWidget), 1523207510U) },
 	};
 }; // UHT_STATICS 
-static FRegisterCompiledInInfo Z_CompiledInDeferFile_FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsFXWidget_h__Script_QuickWidgetTools_c81d8615cc919c5e084baccb92bc940831a895cd{
+static FRegisterCompiledInInfo Z_CompiledInDeferFile_FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsFXWidget_h__Script_QuickWidgetTools_f0cf70476cdff3cff75d96c59e1c029baa5378b0{
 	TEXT("/Script/QuickWidgetTools"),
 	UHT_STATICS::ClassInfo, UE_ARRAY_COUNT(UHT_STATICS::ClassInfo),
 	nullptr, 0,

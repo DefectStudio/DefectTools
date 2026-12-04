@@ -22,7 +22,7 @@ struct FOnlyCloudsEditorActionResult;
 struct Z_Construct_UScriptStruct_FOnlyCloudsEditorActionResult_Statics;
 ONLYCLOUDSEDITOR_API UScriptStruct* Z_Construct_UScriptStruct_FOnlyCloudsEditorActionResult(ETypeConstructPhase);
 
-#define FID_HostProject_Plugins_QuickWidgetTools_Source_OnlyCloudsEditor_Public_OnlyCloudsEditorLibrary_h_13_GENERATED_BODY \
+#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_OnlyCloudsEditor_Public_OnlyCloudsEditorLibrary_h_13_GENERATED_BODY \
 	friend struct ::Z_Construct_UScriptStruct_FOnlyCloudsEditorActionResult_Statics; \
 	UE_NODEBUG static UScriptStruct* StaticStruct() { return Z_Construct_UScriptStruct_FOnlyCloudsEditorActionResult(ETypeConstructPhase::Inner); }
 
@@ -31,7 +31,7 @@ struct FOnlyCloudsEditorActionResult;
 // ********** End ScriptStruct FOnlyCloudsEditorActionResult ***************************************
 
 // ********** Begin Class UOnlyCloudsEditorLibrary *************************************************
-#define FID_HostProject_Plugins_QuickWidgetTools_Source_OnlyCloudsEditor_Public_OnlyCloudsEditorLibrary_h_34_RPC_WRAPPERS_NO_PURE_DECLS \
+#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_OnlyCloudsEditor_Public_OnlyCloudsEditorLibrary_h_34_RPC_WRAPPERS_NO_PURE_DECLS \
 	DECLARE_FUNCTION(execRedoLastEditorTransaction); \
 	DECLARE_FUNCTION(execUndoLastEditorTransaction); \
 	DECLARE_FUNCTION(execDescribeRegisteredMenu); \
@@ -46,7 +46,7 @@ struct FOnlyCloudsEditorActionResult;
 struct Z_Construct_UClass_UOnlyCloudsEditorLibrary_Statics;
 ONLYCLOUDSEDITOR_API UClass* Z_Construct_UClass_UOnlyCloudsEditorLibrary(ETypeConstructPhase);
 
-#define FID_HostProject_Plugins_QuickWidgetTools_Source_OnlyCloudsEditor_Public_OnlyCloudsEditorLibrary_h_34_INCLASS_NO_PURE_DECLS \
+#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_OnlyCloudsEditor_Public_OnlyCloudsEditorLibrary_h_34_INCLASS_NO_PURE_DECLS \
 private: \
 	friend struct ::Z_Construct_UClass_UOnlyCloudsEditorLibrary_Statics; \
 	friend ONLYCLOUDSEDITOR_API UClass* ::Z_Construct_UClass_UOnlyCloudsEditorLibrary(ETypeConstructPhase); \
@@ -55,7 +55,7 @@ public: \
 	DECLARE_SERIALIZER(UOnlyCloudsEditorLibrary)
 
 
-#define FID_HostProject_Plugins_QuickWidgetTools_Source_OnlyCloudsEditor_Public_OnlyCloudsEditorLibrary_h_34_ENHANCED_CONSTRUCTORS \
+#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_OnlyCloudsEditor_Public_OnlyCloudsEditorLibrary_h_34_ENHANCED_CONSTRUCTORS \
 	/** Standard constructor, called after all reflected properties have been initialized */ \
 	NO_API UOnlyCloudsEditorLibrary(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get()); \
 	/** Deleted move- and copy-constructors, should never be used */ \
@@ -67,13 +67,13 @@ public: \
 	NO_API virtual ~UOnlyCloudsEditorLibrary();
 
 
-#define FID_HostProject_Plugins_QuickWidgetTools_Source_OnlyCloudsEditor_Public_OnlyCloudsEditorLibrary_h_31_PROLOG
-#define FID_HostProject_Plugins_QuickWidgetTools_Source_OnlyCloudsEditor_Public_OnlyCloudsEditorLibrary_h_34_GENERATED_BODY \
+#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_OnlyCloudsEditor_Public_OnlyCloudsEditorLibrary_h_31_PROLOG
+#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_OnlyCloudsEditor_Public_OnlyCloudsEditorLibrary_h_34_GENERATED_BODY \
 PRAGMA_DISABLE_DEPRECATION_WARNINGS \
 public: \
-	FID_HostProject_Plugins_QuickWidgetTools_Source_OnlyCloudsEditor_Public_OnlyCloudsEditorLibrary_h_34_RPC_WRAPPERS_NO_PURE_DECLS \
-	FID_HostProject_Plugins_QuickWidgetTools_Source_OnlyCloudsEditor_Public_OnlyCloudsEditorLibrary_h_34_INCLASS_NO_PURE_DECLS \
-	FID_HostProject_Plugins_QuickWidgetTools_Source_OnlyCloudsEditor_Public_OnlyCloudsEditorLibrary_h_34_ENHANCED_CONSTRUCTORS \
+	FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_OnlyCloudsEditor_Public_OnlyCloudsEditorLibrary_h_34_RPC_WRAPPERS_NO_PURE_DECLS \
+	FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_OnlyCloudsEditor_Public_OnlyCloudsEditorLibrary_h_34_INCLASS_NO_PURE_DECLS \
+	FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_OnlyCloudsEditor_Public_OnlyCloudsEditorLibrary_h_34_ENHANCED_CONSTRUCTORS \
 private: \
 PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
@@ -83,6 +83,6 @@ class UOnlyCloudsEditorLibrary;
 // ********** End Class UOnlyCloudsEditorLibrary ***************************************************
 
 #undef CURRENT_FILE_ID
-#define CURRENT_FILE_ID FID_HostProject_Plugins_QuickWidgetTools_Source_OnlyCloudsEditor_Public_OnlyCloudsEditorLibrary_h
+#define CURRENT_FILE_ID FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_OnlyCloudsEditor_Public_OnlyCloudsEditorLibrary_h
 
 PRAGMA_ENABLE_DEPRECATION_WARNINGS

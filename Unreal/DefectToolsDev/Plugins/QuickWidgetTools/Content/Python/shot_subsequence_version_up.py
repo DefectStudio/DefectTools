@@ -1,6 +1,7 @@
 import os
 import re
 import unreal
+import get_showname
 
 
 LOG_PREFIX = "[ShotSubsequenceVersionUp]"
@@ -158,25 +159,10 @@ def _dedupe_file_paths(paths):
 
 
 def _find_current_show_name():
-    asset_registry = unreal.AssetRegistryHelpers.get_asset_registry()
-    sub_paths = asset_registry.get_sub_paths("/Game", recurse=False)
-
-    candidate_folders = sorted(
-        _clean_game_path(path)
-        for path in sub_paths
-        if path.split("/")[-1].startswith("_")
-    )
-
-    for folder_path in candidate_folders:
-        folder_name = folder_path.rsplit("/", 1)[-1]
-        showholder_asset_path = f"{folder_path}/_showholder"
-
-        if unreal.EditorAssetLibrary.does_asset_exist(showholder_asset_path):
-            show_name = folder_name[1:] if folder_name.startswith("_") else folder_name
-            _log(f"Current show resolved from _showholder: {show_name}")
-            return show_name
-
-    return ""
+    show_name = get_showname.run()
+    if show_name:
+        _log(f"Current show resolved from _showholder: {show_name}")
+    return show_name
 
 
 def _load_level_sequence(asset_path):

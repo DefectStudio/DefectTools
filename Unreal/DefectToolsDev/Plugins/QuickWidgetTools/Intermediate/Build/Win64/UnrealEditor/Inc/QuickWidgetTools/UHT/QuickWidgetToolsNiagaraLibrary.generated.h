@@ -18,14 +18,14 @@
 PRAGMA_DISABLE_DEPRECATION_WARNINGS
 
 // ********** Begin Class UQuickWidgetToolsNiagaraLibrary ******************************************
-#define FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsNiagaraLibrary_h_11_RPC_WRAPPERS_NO_PURE_DECLS \
+#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsNiagaraLibrary_h_11_RPC_WRAPPERS_NO_PURE_DECLS \
 	DECLARE_FUNCTION(execBakeSelectedNiagaraSimCacheToCurrentSequence);
 
 
 struct Z_Construct_UClass_UQuickWidgetToolsNiagaraLibrary_Statics;
 QUICKWIDGETTOOLS_API UClass* Z_Construct_UClass_UQuickWidgetToolsNiagaraLibrary(ETypeConstructPhase);
 
-#define FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsNiagaraLibrary_h_11_INCLASS_NO_PURE_DECLS \
+#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsNiagaraLibrary_h_11_INCLASS_NO_PURE_DECLS \
 private: \
 	friend struct ::Z_Construct_UClass_UQuickWidgetToolsNiagaraLibrary_Statics; \
 	friend QUICKWIDGETTOOLS_API UClass* ::Z_Construct_UClass_UQuickWidgetToolsNiagaraLibrary(ETypeConstructPhase); \
@@ -34,7 +34,7 @@ public: \
 	DECLARE_SERIALIZER(UQuickWidgetToolsNiagaraLibrary)
 
 
-#define FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsNiagaraLibrary_h_11_ENHANCED_CONSTRUCTORS \
+#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsNiagaraLibrary_h_11_ENHANCED_CONSTRUCTORS \
 	/** Standard constructor, called after all reflected properties have been initialized */ \
 	NO_API UQuickWidgetToolsNiagaraLibrary(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get()); \
 	/** Deleted move- and copy-constructors, should never be used */ \
@@ -46,13 +46,13 @@ public: \
 	NO_API virtual ~UQuickWidgetToolsNiagaraLibrary();
 
 
-#define FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsNiagaraLibrary_h_8_PROLOG
-#define FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsNiagaraLibrary_h_11_GENERATED_BODY \
+#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsNiagaraLibrary_h_8_PROLOG
+#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsNiagaraLibrary_h_11_GENERATED_BODY \
 PRAGMA_DISABLE_DEPRECATION_WARNINGS \
 public: \
-	FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsNiagaraLibrary_h_11_RPC_WRAPPERS_NO_PURE_DECLS \
-	FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsNiagaraLibrary_h_11_INCLASS_NO_PURE_DECLS \
-	FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsNiagaraLibrary_h_11_ENHANCED_CONSTRUCTORS \
+	FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsNiagaraLibrary_h_11_RPC_WRAPPERS_NO_PURE_DECLS \
+	FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsNiagaraLibrary_h_11_INCLASS_NO_PURE_DECLS \
+	FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsNiagaraLibrary_h_11_ENHANCED_CONSTRUCTORS \
 private: \
 PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
@@ -62,6 +62,6 @@ class UQuickWidgetToolsNiagaraLibrary;
 // ********** End Class UQuickWidgetToolsNiagaraLibrary ********************************************
 
 #undef CURRENT_FILE_ID
-#define CURRENT_FILE_ID FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsNiagaraLibrary_h
+#define CURRENT_FILE_ID FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsNiagaraLibrary_h
 
 PRAGMA_ENABLE_DEPRECATION_WARNINGS

@@ -21,7 +21,7 @@ PRAGMA_DISABLE_DEPRECATION_WARNINGS
 struct Z_Construct_UScriptStruct_FUDSOnlyCloudLayer_Statics;
 CLOUDGENERATORTOOLS_API UScriptStruct* Z_Construct_UScriptStruct_FUDSOnlyCloudLayer(ETypeConstructPhase);
 
-#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_UltraDynamicSkyOnlyClouds_h_19_GENERATED_BODY \
+#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_UltraDynamicSkyOnlyClouds_h_19_GENERATED_BODY \
 	friend struct ::Z_Construct_UScriptStruct_FUDSOnlyCloudLayer_Statics; \
 	UE_NODEBUG static UScriptStruct* StaticStruct() { return Z_Construct_UScriptStruct_FUDSOnlyCloudLayer(ETypeConstructPhase::Inner); }
 
@@ -30,7 +30,7 @@ struct FUDSOnlyCloudLayer;
 // ********** End ScriptStruct FUDSOnlyCloudLayer **************************************************
 
 // ********** Begin Class AUltraDynamicSkyOnlyClouds ***********************************************
-#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_UltraDynamicSkyOnlyClouds_h_61_RPC_WRAPPERS_NO_PURE_DECLS \
+#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_UltraDynamicSkyOnlyClouds_h_61_RPC_WRAPPERS_NO_PURE_DECLS \
 	DECLARE_FUNCTION(execAddCloudLayer); \
 	DECLARE_FUNCTION(execResetAnimationTime); \
 	DECLARE_FUNCTION(execRestorePreviousCloudQuality); \
@@ -41,7 +41,7 @@ struct FUDSOnlyCloudLayer;
 struct Z_Construct_UClass_AUltraDynamicSkyOnlyClouds_Statics;
 CLOUDGENERATORTOOLS_API UClass* Z_Construct_UClass_AUltraDynamicSkyOnlyClouds(ETypeConstructPhase);
 
-#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_UltraDynamicSkyOnlyClouds_h_61_INCLASS_NO_PURE_DECLS \
+#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_UltraDynamicSkyOnlyClouds_h_61_INCLASS_NO_PURE_DECLS \
 private: \
 	friend struct ::Z_Construct_UClass_AUltraDynamicSkyOnlyClouds_Statics; \
 	friend CLOUDGENERATORTOOLS_API UClass* ::Z_Construct_UClass_AUltraDynamicSkyOnlyClouds(ETypeConstructPhase); \
@@ -50,7 +50,7 @@ public: \
 	DECLARE_SERIALIZER(AUltraDynamicSkyOnlyClouds)
 
 
-#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_UltraDynamicSkyOnlyClouds_h_61_ENHANCED_CONSTRUCTORS \
+#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_UltraDynamicSkyOnlyClouds_h_61_ENHANCED_CONSTRUCTORS \
 	/** Deleted move- and copy-constructors, should never be used */ \
 	AUltraDynamicSkyOnlyClouds(AUltraDynamicSkyOnlyClouds&&) = delete; \
 	AUltraDynamicSkyOnlyClouds(const AUltraDynamicSkyOnlyClouds&) = delete; \
@@ -60,13 +60,13 @@ public: \
 	NO_API virtual ~AUltraDynamicSkyOnlyClouds();
 
 
-#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_UltraDynamicSkyOnlyClouds_h_58_PROLOG
-#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_UltraDynamicSkyOnlyClouds_h_61_GENERATED_BODY \
+#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_UltraDynamicSkyOnlyClouds_h_58_PROLOG
+#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_UltraDynamicSkyOnlyClouds_h_61_GENERATED_BODY \
 PRAGMA_DISABLE_DEPRECATION_WARNINGS \
 public: \
-	FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_UltraDynamicSkyOnlyClouds_h_61_RPC_WRAPPERS_NO_PURE_DECLS \
-	FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_UltraDynamicSkyOnlyClouds_h_61_INCLASS_NO_PURE_DECLS \
-	FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_UltraDynamicSkyOnlyClouds_h_61_ENHANCED_CONSTRUCTORS \
+	FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_UltraDynamicSkyOnlyClouds_h_61_RPC_WRAPPERS_NO_PURE_DECLS \
+	FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_UltraDynamicSkyOnlyClouds_h_61_INCLASS_NO_PURE_DECLS \
+	FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_UltraDynamicSkyOnlyClouds_h_61_ENHANCED_CONSTRUCTORS \
 private: \
 PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
@@ -76,6 +76,6 @@ class AUltraDynamicSkyOnlyClouds;
 // ********** End Class AUltraDynamicSkyOnlyClouds *************************************************
 
 #undef CURRENT_FILE_ID
-#define CURRENT_FILE_ID FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_UltraDynamicSkyOnlyClouds_h
+#define CURRENT_FILE_ID FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_UltraDynamicSkyOnlyClouds_h
 
 PRAGMA_ENABLE_DEPRECATION_WARNINGS

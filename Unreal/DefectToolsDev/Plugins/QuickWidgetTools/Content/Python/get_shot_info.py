@@ -1,5 +1,6 @@
 import re
 import unreal
+import get_showname
 
 
 LOG_PREFIX = "[GetShotInfo]"
@@ -67,30 +68,12 @@ def _sanitize_show_name(show_name):
 
 
 def _find_current_show_name():
-    asset_registry = unreal.AssetRegistryHelpers.get_asset_registry()
-    sub_paths = asset_registry.get_sub_paths("/Game", recurse=False)
-
-    candidate_folders = sorted(
-        _clean_game_path(path)
-        for path in sub_paths
-        if path.split("/")[-1].startswith("_")
-    )
-
-    _log(f"Found {len(candidate_folders)} underscore-prefixed top-level folder(s).")
-
-    for folder_path in candidate_folders:
-        folder_name = folder_path.rsplit("/", 1)[-1]
-        showholder_asset_path = _join_game_path(folder_path, "_showholder")
-
-        if unreal.EditorAssetLibrary.does_asset_exist(showholder_asset_path):
-            show_name = folder_name[1:] if folder_name.startswith("_") else folder_name
-            _log(f"Current show resolved: {show_name}")
-            return show_name
-
-        _log(f"Skipping show candidate missing _showholder: {folder_path}")
-
-    _log_error("Could not find current show folder with _showholder.")
-    return ""
+    show_name = get_showname.run()
+    if show_name:
+        _log(f"Current show resolved: {show_name}")
+    else:
+        _log_error("Could not find current show folder with _showholder.")
+    return show_name
 
 
 def _get_sequence_folders(show_name):
