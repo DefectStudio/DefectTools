@@ -24,6 +24,7 @@ Returns:
 
 import ntpath
 import os
+import tempfile
 import unreal
 
 
@@ -98,8 +99,16 @@ def _read_text_file(path):
 
 
 def _write_text_file(path, text):
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(text)
+    descriptor, temporary_path = tempfile.mkstemp(
+        prefix=f".{os.path.basename(path)}.", suffix=".tmp", dir=os.path.dirname(path) or "."
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+        os.replace(temporary_path, path)
+    finally:
+        if os.path.exists(temporary_path):
+            os.remove(temporary_path)
 
 
 def _find_section_bounds(lines, section_name):
@@ -184,6 +193,8 @@ def _log_manifest_status(normalized_show_path):
 
 
 def run(show_path):
+    settings_path = None
+    before_text = None
     try:
         _log(f"Raw show_path input: {show_path}")
 
@@ -211,23 +222,35 @@ def run(show_path):
         else:
             _log("No previous saved value found in target section.")
 
-        updated_text = _upsert_section_key(before_text, _SECTION, _KEY, normalized_path)
+        values = {
+            _KEY: normalized_path,
+            "ShowFolderSource": "manual",
+            "AutoInitializedShowFolder": "",
+            "AutoInitializedShowFolderName": "",
+        }
+        updated_text = before_text
+        for key, value in values.items():
+            updated_text = _upsert_section_key(updated_text, _SECTION, key, value)
         _write_text_file(settings_path, updated_text)
 
         after_text = _read_text_file(settings_path)
         _log(f"Read {len(after_text)} characters from settings file after write.")
 
-        verified_value = _get_section_value(after_text, _SECTION, _KEY)
-        if verified_value != normalized_path:
-            _log_error(
-                f"Post-write verification failed. Expected '{normalized_path}' but found '{verified_value}'"
-            )
-            return ""
+        for key, value in values.items():
+            if _get_section_value(after_text, _SECTION, key) != value:
+                raise RuntimeError(f"Post-write verification failed for {key}.")
+        verified_value = normalized_path
 
         _log(f"Post-write verification succeeded. {_KEY}='{verified_value}'")
         _log(f"Wrote settings file: {settings_path}")
         return "true"
 
     except Exception as exc:
+        if settings_path is not None and before_text is not None:
+            try:
+                if _read_text_file(settings_path) != before_text:
+                    _write_text_file(settings_path, before_text)
+            except Exception as rollback_exc:
+                _log_error(f"Could not restore settings after failed save: {rollback_exc}")
         _log_error(str(exc))
         return ""
