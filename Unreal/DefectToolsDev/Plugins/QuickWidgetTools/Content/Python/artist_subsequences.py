@@ -268,6 +268,16 @@ def _ui_control(widget, suffix):
     return widget.get_editor_property('ArtistSubsequence' + suffix)
 
 
+def _ui_status(widget, message):
+    """Update optional legacy status text; compact widgets omit this field."""
+    try:
+        status = _ui_control(widget, 'Status')
+    except Exception:
+        return
+    if status is not None:
+        status.set_text(str(message))
+
+
 def _ui_widget(department, widget=None, current_instance=False):
     if isinstance(widget, str):
         widget = unreal.find_object(None, widget)
@@ -308,7 +318,11 @@ def _ui_result(widget, state, result):
     state['context'] = {key: str(result.get(key) or '') for key in ('shot_path', 'parent_path', 'folder')}
     shot_name = state['context']['shot_path'].rsplit('/', 1)[-1]
     _ui_control(widget, 'ShotLabel').set_text('Currently open shot: ' + shot_name if shot_name else 'Open a shot in Sequencer, then click Refresh Data.')
-    _ui_control(widget, 'Status').set_text(str(result.get('message') or ''))
+    message = str(result.get('message') or '')
+    _ui_status(widget, message)
+    if message:
+        logger = unreal.log if result.get('success') else unreal.log_warning
+        logger('[ArtistSubsequences] ' + message)
 
 
 def initialize(widget=None, department='ANM'):
@@ -343,7 +357,7 @@ def run(action='refresh', department='ANM', widget=None):
             if context.get('shot_path'):
                 token = 'ANIM' if department == 'ANM' else 'FX'
                 name = context['shot_path'].rsplit('/', 1)[-1] + '_' + token + '_' + initials
-                _ui_control(instance, 'Status').set_text('Ready: ' + name if initials else 'Enter up to three letters for your initials.')
+                _ui_status(instance, 'Ready: ' + name if initials else 'Enter up to three letters for your initials.')
             last_result = {'success': True, 'initials': initials, 'changed_files': []}
             return last_result
         if action == 'refresh':
@@ -359,7 +373,7 @@ def run(action='refresh', department='ANM', widget=None):
         last_result = {'success': False, 'message': str(exc), 'changed_files': []}
         if instance is not None:
             try:
-                _ui_control(instance, 'Status').set_text(str(exc))
+                _ui_status(instance, str(exc))
             except Exception:
                 pass
         unreal.log_warning('[ArtistSubsequences] ' + str(exc))

@@ -44,9 +44,11 @@ def _control(widget: Any, name: str) -> Any:
 def _status(widget: Any, message: str) -> str:
     if widget is not None:
         try:
-            _control(widget, STATUS_WIDGET_NAME).set_text(message)
-        except Exception as error:
-            unreal.log_warning(f"{LOG_PREFIX} Could not update the status field: {error}")
+            status = widget.get_editor_property(STATUS_WIDGET_NAME)
+        except Exception:
+            status = None  # Compact widgets omit the optional result field.
+        if status is not None:
+            status.set_text(message)
     unreal.log(f"{LOG_PREFIX} {message}")
     return message
 

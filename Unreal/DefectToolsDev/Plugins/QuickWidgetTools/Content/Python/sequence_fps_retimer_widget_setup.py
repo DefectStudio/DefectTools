@@ -163,12 +163,14 @@ def apply():
     root_slot.set_padding(unreal.Margin(8, 14, 8, 14))
     panel = _add(bp, unreal.VerticalBox, "SequenceFPSRetimerPanel", container.get_name())
     _text(bp, "SequenceFPSRetimerTitle", panel.get_name(), "Sequence FPS Retimer", 14)
-    description = _text(
-        bp, "SequenceFPSDescription", panel.get_name(),
-        "Retimes the sequence currently focused in Sequencer."
-    )
-    description.set_auto_wrap_text(True)
-    description.get_editor_property("slot").set_padding(unreal.Margin(0, 4, 0, 8))
+    for name in ("SequenceFPSDescription", "SequenceFPSPivotHint", "SequenceFPSStatus"):
+        obsolete = unreal.EditorUtilityLibrary.find_source_widget_by_name(bp, name)
+        if obsolete is not None:
+            if obsolete.get_parent() != panel:
+                raise RuntimeError("Unexpected parent for obsolete FPS retimer text: " + name)
+            panel.modify()
+            obsolete.modify()
+            obsolete.remove_from_parent()
     inputs = _add(bp, unreal.GridPanel, "SequenceFPSInputs", panel.get_name())
     for row, name, label_text, default, hint in (
         (0, "FramePivotPoint", "Frame Pivot Point", "0", "0"),
@@ -190,12 +192,6 @@ def apply():
         field_slot.set_row(row)
         field_slot.set_column(1)
         field_slot.set_padding(unreal.Margin(0, 4, 0, 4))
-    pivot_hint = _text(
-        bp, "SequenceFPSPivotHint", panel.get_name(),
-        "Pivot uses target-FPS frames. Use 0 to keep frame numbers."
-    )
-    pivot_hint.set_auto_wrap_text(True)
-    pivot_hint.get_editor_property("slot").set_padding(unreal.Margin(0, 4, 0, 8))
     button = _add(bp, unreal.EditorUtilityButton, "ConvertFPSButton", panel.get_name())
     _variable(button)
     reference = _find(bp, "MHPickerButton")
@@ -204,13 +200,6 @@ def apply():
         button.set_background_color(reference.get_editor_property("background_color"))
     _text(bp, "ConvertFPSLabel", button.get_name(), "Convert FPS")
     button.get_editor_property("slot").set_padding(unreal.Margin(0, 4, 0, 8))
-    status = _text(
-        bp, "SequenceFPSStatus", panel.get_name(),
-        "Converts the focused sequence; leaves it unsaved. One Undo reverts it."
-    )
-    _variable(status)
-    status.set_auto_wrap_text(True)
-    status.set_editor_property("wrap_text_at", 460)
 
     if not unreal.BlueprintEditorLibrary.compile_blueprint(bp):
         raise RuntimeError("The FPS retimer controls failed to compile")
