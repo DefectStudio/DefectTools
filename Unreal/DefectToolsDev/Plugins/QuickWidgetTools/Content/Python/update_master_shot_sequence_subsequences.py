@@ -267,13 +267,17 @@ def _get_section_value(text, section_name, key):
 
 
 def _read_show_name_from_settings():
-    import initialize_show
+    settings_path = _get_settings_file_path()
+    if not os.path.isfile(settings_path):
+        return ""
 
-    return initialize_show.get_section_value(
-        initialize_show.read_text_file(initialize_show.get_settings_file_path()),
-        initialize_show.SETTINGS_SECTION,
-        initialize_show.SHOW_NAME_SETTINGS_KEY,
-    )
+    try:
+        with open(settings_path, "r", encoding="utf-8") as handle:
+            text = handle.read()
+        return _get_section_value(text, SETTINGS_SECTION, SHOW_NAME_SETTINGS_KEY).strip()
+    except Exception as exc:
+        _log_warning(f"Could not read show_name from settings: {exc}")
+        return ""
 
 
 def _safe_show_folder_name(show_name):
@@ -307,16 +311,11 @@ def _find_show_folders_from_registry():
 def _candidate_show_folders():
     candidates = []
 
-    try:
-        settings_show_name = _read_show_name_from_settings()
-        if settings_show_name:
-            import get_showname
-
-            actual_show_name = get_showname.run()
-            return [f"/Game/_{actual_show_name}"] if actual_show_name else []
-    except Exception as exc:
-        _log_error(f"Could not resolve the configured show: {exc}")
-        return []
+    settings_show_name = _read_show_name_from_settings()
+    if settings_show_name:
+        folder_name = _safe_show_folder_name(settings_show_name)
+        if folder_name:
+            candidates.append(f"/Game/{folder_name}")
 
     for folder_path in _find_show_folders_from_registry():
         candidates.append(folder_path)

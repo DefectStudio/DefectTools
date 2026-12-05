@@ -20,7 +20,7 @@ class UTextureCube;
 class UTextureRenderTargetCube;
 
 // ********** Begin Class UQuickWidgetToolsHDRILibrary *********************************************
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsHDRILibrary_h_14_RPC_WRAPPERS_NO_PURE_DECLS \
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsHDRILibrary_h_14_RPC_WRAPPERS_NO_PURE_DECLS \
 	DECLARE_FUNCTION(execGetHDRCubeSourceSliceCount); \
 	DECLARE_FUNCTION(execGetHDRCubeSourceSize); \
 	DECLARE_FUNCTION(execReleaseHDRCubeRenderTarget); \
@@ -32,7 +32,7 @@ class UTextureRenderTargetCube;
 struct Z_Construct_UClass_UQuickWidgetToolsHDRILibrary_Statics;
 QUICKWIDGETTOOLS_API UClass* Z_Construct_UClass_UQuickWidgetToolsHDRILibrary(ETypeConstructPhase);
 
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsHDRILibrary_h_14_INCLASS_NO_PURE_DECLS \
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsHDRILibrary_h_14_INCLASS_NO_PURE_DECLS \
 private: \
 	friend struct ::Z_Construct_UClass_UQuickWidgetToolsHDRILibrary_Statics; \
 	friend QUICKWIDGETTOOLS_API UClass* ::Z_Construct_UClass_UQuickWidgetToolsHDRILibrary(ETypeConstructPhase); \
@@ -41,7 +41,7 @@ public: \
 	DECLARE_SERIALIZER(UQuickWidgetToolsHDRILibrary)
 
 
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsHDRILibrary_h_14_ENHANCED_CONSTRUCTORS \
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsHDRILibrary_h_14_ENHANCED_CONSTRUCTORS \
 	/** Standard constructor, called after all reflected properties have been initialized */ \
 	NO_API UQuickWidgetToolsHDRILibrary(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get()); \
 	/** Deleted move- and copy-constructors, should never be used */ \
@@ -53,13 +53,13 @@ public: \
 	NO_API virtual ~UQuickWidgetToolsHDRILibrary();
 
 
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsHDRILibrary_h_11_PROLOG
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsHDRILibrary_h_14_GENERATED_BODY \
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsHDRILibrary_h_11_PROLOG
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsHDRILibrary_h_14_GENERATED_BODY \
 PRAGMA_DISABLE_DEPRECATION_WARNINGS \
 public: \
-	FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsHDRILibrary_h_14_RPC_WRAPPERS_NO_PURE_DECLS \
-	FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsHDRILibrary_h_14_INCLASS_NO_PURE_DECLS \
-	FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsHDRILibrary_h_14_ENHANCED_CONSTRUCTORS \
+	FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsHDRILibrary_h_14_RPC_WRAPPERS_NO_PURE_DECLS \
+	FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsHDRILibrary_h_14_INCLASS_NO_PURE_DECLS \
+	FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsHDRILibrary_h_14_ENHANCED_CONSTRUCTORS \
 private: \
 PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
@@ -69,6 +69,6 @@ class UQuickWidgetToolsHDRILibrary;
 // ********** End Class UQuickWidgetToolsHDRILibrary ***********************************************
 
 #undef CURRENT_FILE_ID
-#define CURRENT_FILE_ID FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsHDRILibrary_h
+#define CURRENT_FILE_ID FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsHDRILibrary_h
 
 PRAGMA_ENABLE_DEPRECATION_WARNINGS

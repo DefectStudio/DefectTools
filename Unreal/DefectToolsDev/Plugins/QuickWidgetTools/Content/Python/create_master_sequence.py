@@ -132,28 +132,36 @@ def _get_section_value(text, section_name, key):
 
 
 def _read_show_name_from_settings():
-    import initialize_show
+    settings_path = os.path.join(
+        _find_config_dir(unreal.Paths.project_dir()),
+        SETTINGS_FILE_NAME,
+    )
 
-    return initialize_show.get_section_value(
-        initialize_show.read_text_file(initialize_show.get_settings_file_path()),
-        initialize_show.SETTINGS_SECTION,
-        initialize_show.SHOW_NAME_SETTINGS_KEY,
+    if not os.path.isfile(settings_path):
+        return ""
+
+    try:
+        with open(settings_path, "r", encoding="utf-8") as handle:
+            text = handle.read()
+    except Exception as exc:
+        _log_warning(f"Could not read settings file '{settings_path}': {exc}")
+        return ""
+
+    return _sanitize_show_name(
+        _get_section_value(
+            text,
+            SETTINGS_SECTION,
+            SHOW_NAME_SETTINGS_KEY,
+        )
     )
 
 
 def _candidate_show_folders():
     candidates = []
 
-    try:
-        settings_show_name = _read_show_name_from_settings()
-        if settings_show_name:
-            import get_showname
-
-            actual_show_name = get_showname.run()
-            return [f"/Game/_{actual_show_name}"] if actual_show_name else []
-    except Exception as exc:
-        _log_error(f"Could not resolve the configured show: {exc}")
-        return []
+    settings_show_name = _read_show_name_from_settings()
+    if settings_show_name:
+        candidates.append(f"/Game/_{settings_show_name}")
 
     try:
         asset_registry = unreal.AssetRegistryHelpers.get_asset_registry()

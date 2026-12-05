@@ -44,13 +44,9 @@ struct UHT_STATICS
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "BlueprintType", "true" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** One extra cloud deck, rendered together with the original base layer. */" },
-#endif
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "One extra cloud deck, rendered together with the original base layer." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_Name_MetaData[] = {
 		{ "Category", "Cloud Layer" },
@@ -62,13 +58,9 @@ struct UHT_STATICS
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_BottomAltitudeKm_MetaData[] = {
 		{ "Category", "Cloud Layer" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Signed altitude. Overall Cloud Scale applies to this value and to thickness. */" },
-#endif
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Signed altitude. Overall Cloud Scale applies to this value and to thickness." },
-#endif
 		{ "UIMax", "10" },
 		{ "UIMin", "-10" },
 		{ "Units", "km" },
@@ -95,37 +87,25 @@ struct UHT_STATICS
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_FormationTextureScale_MetaData[] = {
 		{ "Category", "Cloud Layer" },
 		{ "ClampMin", "0.001" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Larger values make larger formation features, matching the base-layer Formation Texture Scale control. */" },
-#endif
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Larger values make larger formation features, matching the base-layer Formation Texture Scale control." },
-#endif
 		{ "UIMax", "5" },
 		{ "UIMin", "0.1" },
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_FormationPhase_MetaData[] = {
 		{ "Category", "Cloud Layer" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Independent formation variation, added to the shared cloud animation phase. */" },
-#endif
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Independent formation variation, added to the shared cloud animation phase." },
-#endif
 		{ "UIMax", "100" },
 		{ "UIMin", "0" },
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_FormationMipOffset_MetaData[] = {
 		{ "Category", "Cloud Layer" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Added formation texture mip level; higher values soften this layer's formation. */" },
-#endif
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Added formation texture mip level; higher values soften this layer's formation." },
-#endif
 		{ "UIMax", "5" },
 		{ "UIMin", "0" },
 	};
@@ -221,14 +201,10 @@ struct UHT_STATICS
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "CallInEditor", "true" },
 		{ "Category", "Only Clouds|Cloud Layers" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Adds an independently adjustable deck above the current stack, preserving the original base layer. */" },
-#endif
 		{ "DisplayName", "+ Add Cloud Layer" },
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Adds an independently adjustable deck above the current stack, preserving the original base layer." },
-#endif
 	};
 #endif // WITH_METADATA
 
@@ -267,13 +243,9 @@ struct UHT_STATICS
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "CallInEditor", "true" },
 		{ "Category", "Only Clouds|Quality" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Enables only scene-wide cloud rendering CVars. No light, atmosphere, fog or exposure settings are changed. */" },
-#endif
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Enables only scene-wide cloud rendering CVars. No light, atmosphere, fog or exposure settings are changed." },
-#endif
 	};
 #endif // WITH_METADATA
 
@@ -312,13 +284,9 @@ struct UHT_STATICS
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "CallInEditor", "true" },
 		{ "Category", "Only Clouds" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Applies all controls. Interpolated artist controls update automatically; call after other Blueprint runtime edits. */" },
-#endif
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Applies all controls. Interpolated artist controls update automatically; call after other Blueprint runtime edits." },
-#endif
 	};
 #endif // WITH_METADATA
 
@@ -357,13 +325,9 @@ struct UHT_STATICS
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "CallInEditor", "true" },
 		{ "Category", "Only Clouds|Motion" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Restore the deterministic phase without changing artist controls. */" },
-#endif
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Restore the deterministic phase without changing artist controls." },
-#endif
 	};
 #endif // WITH_METADATA
 
@@ -402,13 +366,9 @@ struct UHT_STATICS
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "CallInEditor", "true" },
 		{ "Category", "Only Clouds|Quality" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Disables automatic global cloud quality and restores previous values when no other OnlyClouds actor needs them. */" },
-#endif
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Disables automatic global cloud quality and restores previous values when no other OnlyClouds actor needs them." },
-#endif
 	};
 #endif // WITH_METADATA
 
@@ -446,16 +406,12 @@ struct UHT_STATICS
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "BlueprintType", "true" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/**\n * Standalone UDS volume renderer. Owns no lighting or environment components.\n * Use one active OnlyClouds actor per world: its isolated parameter collection is world-wide,\n * matching Unreal's single active sky-cloud layer. Original UDS collections are never written.\n */" },
-#endif
 		{ "HideCategories", "Input Collision Physics Replication Networking" },
 		{ "IncludePath", "UltraDynamicSkyOnlyClouds.h" },
 		{ "IsBlueprintBase", "true" },
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Standalone UDS volume renderer. Owns no lighting or environment components.\nUse one active OnlyClouds actor per world: its isolated parameter collection is world-wide,\nmatching Unreal's single active sky-cloud layer. Original UDS collections are never written." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_VolumetricCloud_MetaData[] = {
 		{ "Category", "Only Clouds" },
@@ -468,24 +424,16 @@ struct UHT_STATICS
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_AdditionalCloudLayers_MetaData[] = {
 		{ "Category", "Only Clouds|Cloud Layers" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Extra decks share global detail, shading, motion and quality. Use the array controls to remove or duplicate a deck. Empty or disabled entries preserve the original single-layer renderer. */" },
-#endif
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
 		{ "TitleProperty", "Name" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Extra decks share global detail, shading, motion and quality. Use the array controls to remove or duplicate a deck. Empty or disabled entries preserve the original single-layer renderer." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_LayerBottomAltitudeKm_MetaData[] = {
 		{ "Category", "Only Clouds|Layer" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Signed altitude relative to the cloud renderer's ground reference. Negative values lower the layer below it. */" },
-#endif
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Signed altitude relative to the cloud renderer's ground reference. Negative values lower the layer below it." },
-#endif
 		{ "UIMax", "10.0" },
 		{ "UIMin", "-10.0" },
 		{ "Units", "km" },
@@ -500,13 +448,9 @@ struct UHT_STATICS
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_CloudScale_MetaData[] = {
 		{ "Category", "Only Clouds|Layer" },
 		{ "ClampMin", "0.001" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Overall physical scale. Scales altitude, thickness, formation, detail and trace distances together. */" },
-#endif
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Overall physical scale. Scales altitude, thickness, formation, detail and trace distances together." },
-#endif
 		{ "UIMax", "10.0" },
 		{ "UIMin", "0.1" },
 	};
@@ -526,13 +470,9 @@ struct UHT_STATICS
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_FormationTextureScale_MetaData[] = {
 		{ "Category", "Only Clouds|Formation" },
 		{ "ClampMin", "0.001" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** UDS's large formation size: 1 equals 12 km before overall Cloud Scale. */" },
-#endif
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "UDS's large formation size: 1 equals 12 km before overall Cloud Scale." },
-#endif
 		{ "UIMax", "5.0" },
 		{ "UIMin", "0.1" },
 	};
@@ -570,24 +510,16 @@ struct UHT_STATICS
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_FormationTexture_MetaData[] = {
 		{ "AllowedClasses", "/Script/Engine.VolumeTexture" },
 		{ "Category", "Only Clouds|Textures" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Optional override. Leave empty to retain the isolated material's UDS formation texture. */" },
-#endif
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Optional override. Leave empty to retain the isolated material's UDS formation texture." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_DetailNoiseTexture_MetaData[] = {
 		{ "AllowedClasses", "/Script/Engine.VolumeTexture" },
 		{ "Category", "Only Clouds|Textures" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Optional override for UDS's 3D erosion texture. The supplied material uses the 128 detail texture. */" },
-#endif
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Optional override for UDS's 3D erosion texture. The supplied material uses the 128 detail texture." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_CloudProfileTexture_MetaData[] = {
 		{ "AllowedClasses", "/Script/Engine.Texture2D" },
@@ -634,13 +566,9 @@ struct UHT_STATICS
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_HighFrequencyNoiseDistance_MetaData[] = {
 		{ "Category", "Only Clouds|Detail" },
 		{ "ClampMin", "1" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Distance in cm at which high-frequency detail fades; doubled in Cinematic / Offline mode. */" },
-#endif
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Distance in cm at which high-frequency detail fades; doubled in Cinematic / Offline mode." },
-#endif
 		{ "UIMax", "1000000" },
 		{ "Units", "cm" },
 	};
@@ -658,25 +586,17 @@ struct UHT_STATICS
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_Albedo_MetaData[] = {
 		{ "Category", "Only Clouds|Shading" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Neutral physical cloud color; illuminated by your own atmosphere directional light and sky light. */" },
-#endif
 		{ "HideAlphaChannel", "" },
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Neutral physical cloud color; illuminated by your own atmosphere directional light and sky light." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_TopEmissiveColor_MetaData[] = {
 		{ "Category", "Only Clouds|Shading" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Explicit artist fill only. There is no automatic day/night or exposure-driven emission. */" },
-#endif
 		{ "HideAlphaChannel", "" },
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Explicit artist fill only. There is no automatic day/night or exposure-driven emission." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_BottomEmissiveColor_MetaData[] = {
 		{ "Category", "Only Clouds|Shading" },
@@ -731,25 +651,17 @@ struct UHT_STATICS
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_CloudPhase_MetaData[] = {
 		{ "Category", "Only Clouds|Motion" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Deterministic formation phase. Does not depend on world time, UDS, or a random seed. */" },
-#endif
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Deterministic formation phase. Does not depend on world time, UDS, or a random seed." },
-#endif
 		{ "UIMax", "100" },
 		{ "UIMin", "0" },
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_FormationOffset_MetaData[] = {
 		{ "Category", "Only Clouds|Motion" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Offset added to the formation coordinates, in centimeters. */" },
-#endif
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Offset added to the formation coordinates, in centimeters." },
-#endif
 		{ "Units", "cm" },
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_bAnimateClouds_MetaData[] = {
@@ -784,25 +696,17 @@ struct UHT_STATICS
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_bCinematicOffline_MetaData[] = {
 		{ "Category", "Only Clouds|Quality" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** High sample count, full formation material and extended fine detail distance. */" },
-#endif
 		{ "DisplayName", "Cinematic / Offline" },
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "High sample count, full formation material and extended fine detail distance." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_bApplyCloudRendererQuality_MetaData[] = {
 		{ "Category", "Only Clouds|Quality" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Opt-in persistent, scene-wide CLOUD-ONLY renderer settings. Uses the UDS offline renderer mode and sample caps. Restores prior values when no OnlyClouds actor needs them, if still unchanged by another system. No lighting/exposure CVars are touched. */" },
-#endif
 		{ "DisplayName", "Apply Cinematic Cloud Renderer Settings" },
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Opt-in persistent, scene-wide CLOUD-ONLY renderer settings. Uses the UDS offline renderer mode and sample caps. Restores prior values when no OnlyClouds actor needs them, if still unchanged by another system. No lighting/exposure CVars are touched." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_CinematicViewSampleScale_MetaData[] = {
 		{ "Category", "Only Clouds|Quality" },
@@ -867,13 +771,9 @@ struct UHT_STATICS
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_ScalarOverrides_MetaData[] = {
 		{ "Category", "Only Clouds|Advanced Shader" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Exact shader parameter overrides, applied after the artist controls. Removing an entry restores its normal/default value. */" },
-#endif
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Exact shader parameter overrides, applied after the artist controls. Removing an entry restores its normal/default value." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_VectorOverrides_MetaData[] = {
 		{ "Category", "Only Clouds|Advanced Shader" },
@@ -881,33 +781,21 @@ struct UHT_STATICS
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_CloudMaterial_MetaData[] = {
 		{ "Category", "Only Clouds|Assets" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Isolated UDS material only; never assign the original full-sky material. */" },
-#endif
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Isolated UDS material only; never assign the original full-sky material." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_LayeredCloudMaterial_MetaData[] = {
 		{ "Category", "Only Clouds|Assets" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Isolated multilayer material; selected automatically when an extra enabled deck is present. */" },
-#endif
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Isolated multilayer material; selected automatically when an extra enabled deck is present." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_CloudParameters_MetaData[] = {
 		{ "Category", "Only Clouds|Assets" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Private OnlyClouds collection. Original UltraDynamicSky collections are rejected. */" },
-#endif
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Private OnlyClouds collection. Original UltraDynamicSky collections are rejected." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_CloudMID_MetaData[] = {
 		{ "ModuleRelativePath", "Public/UltraDynamicSkyOnlyClouds.h" },
@@ -1021,11 +909,11 @@ struct UHT_STATICS
 	};
 	static FTypeConstructFunc* DependentSingletons[];
 	static constexpr FClassFunctionLinkInfo FuncInfo[] = {
-		{ &Z_Construct_UFunction_AUltraDynamicSkyOnlyClouds_AddCloudLayer, "AddCloudLayer" }, // b0dfcab9d3a7d29460cc023ab4f4f8138c6cce4a
-		{ &Z_Construct_UFunction_AUltraDynamicSkyOnlyClouds_ApplyCinematicCloudQuality, "ApplyCinematicCloudQuality" }, // 92ade375046fda98ee6a982986603bd1b91856a7
-		{ &Z_Construct_UFunction_AUltraDynamicSkyOnlyClouds_RefreshClouds, "RefreshClouds" }, // 79ecf5f3685103cc94862aa98e1e17512b4fdb4d
-		{ &Z_Construct_UFunction_AUltraDynamicSkyOnlyClouds_ResetAnimationTime, "ResetAnimationTime" }, // 6e2ad3bc5142a774edbff6d930b85c57b9ea4be0
-		{ &Z_Construct_UFunction_AUltraDynamicSkyOnlyClouds_RestorePreviousCloudQuality, "RestorePreviousCloudQuality" }, // 8e1031e57df7cc750b2dd43a3f8c07b54395989f
+		{ &Z_Construct_UFunction_AUltraDynamicSkyOnlyClouds_AddCloudLayer, "AddCloudLayer" }, // 243864b74a877e16ae29b7e48aee15458d8f9f1a
+		{ &Z_Construct_UFunction_AUltraDynamicSkyOnlyClouds_ApplyCinematicCloudQuality, "ApplyCinematicCloudQuality" }, // c79f8700ae9f8f978f3eac2937df994a1a3ec2b4
+		{ &Z_Construct_UFunction_AUltraDynamicSkyOnlyClouds_RefreshClouds, "RefreshClouds" }, // a9145e97fb5c8449ca44cfc37ff451b742e6881d
+		{ &Z_Construct_UFunction_AUltraDynamicSkyOnlyClouds_ResetAnimationTime, "ResetAnimationTime" }, // 0d0a0a96e6ef53da3d042ec6aafa5dd44e62bc10
+		{ &Z_Construct_UFunction_AUltraDynamicSkyOnlyClouds_RestorePreviousCloudQuality, "RestorePreviousCloudQuality" }, // a49e046a998c26e356ad87474b91f48dfa43f0c7
 	};
 	static_assert(UE_ARRAY_COUNT(FuncInfo) < 2048);
 	static constexpr FCppClassTypeInfoStatic StaticCppClassTypeInfo = {
@@ -1037,8 +925,8 @@ struct UHT_STATICS
 // ********** Begin Class AUltraDynamicSkyOnlyClouds Property Definitions **************************
 const UECodeGen_Private::FObjectPropertyParams UHT_STATICS::NewProp_VolumetricCloud = { "VolumetricCloud", nullptr, (EPropertyFlags)0x01140000000a001d, UECodeGen_Private::EPropertyGenFlags::Object | UECodeGen_Private::EPropertyGenFlags::ObjectPtr, nullptr, nullptr, 1, STRUCT_OFFSET(AUltraDynamicSkyOnlyClouds, VolumetricCloud), Z_Construct_UClass_UVolumetricCloudComponent, METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_VolumetricCloud_MetaData), NewProp_VolumetricCloud_MetaData) };
 const UECodeGen_Private::FStrPropertyParams UHT_STATICS::NewProp_CloudStatus = { "CloudStatus", nullptr, (EPropertyFlags)0x0010000000022815, UECodeGen_Private::EPropertyGenFlags::Str, nullptr, nullptr, 1, STRUCT_OFFSET(AUltraDynamicSkyOnlyClouds, CloudStatus), METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_CloudStatus_MetaData), NewProp_CloudStatus_MetaData) };
-const UECodeGen_Private::FStructPropertyParams UHT_STATICS::NewProp_AdditionalCloudLayers_Inner = { "AdditionalCloudLayers", nullptr, (EPropertyFlags)0x0000000000000000, UECodeGen_Private::EPropertyGenFlags::Struct, nullptr, nullptr, 1, 0, Z_Construct_UScriptStruct_FUDSOnlyCloudLayer, METADATA_PARAMS(0, nullptr) }; // 92b1fa9f5c477fb701abc236f60aac88f26eacf0
-const UECodeGen_Private::FArrayPropertyParams UHT_STATICS::NewProp_AdditionalCloudLayers = { "AdditionalCloudLayers", nullptr, (EPropertyFlags)0x0010000000000005, UECodeGen_Private::EPropertyGenFlags::Array, nullptr, nullptr, 1, STRUCT_OFFSET(AUltraDynamicSkyOnlyClouds, AdditionalCloudLayers), EArrayPropertyFlags::None, METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_AdditionalCloudLayers_MetaData), NewProp_AdditionalCloudLayers_MetaData) }; // 92b1fa9f5c477fb701abc236f60aac88f26eacf0
+const UECodeGen_Private::FStructPropertyParams UHT_STATICS::NewProp_AdditionalCloudLayers_Inner = { "AdditionalCloudLayers", nullptr, (EPropertyFlags)0x0000000000000000, UECodeGen_Private::EPropertyGenFlags::Struct, nullptr, nullptr, 1, 0, Z_Construct_UScriptStruct_FUDSOnlyCloudLayer, METADATA_PARAMS(0, nullptr) }; // 49db30341c4fa64097a440ef95355d7716f1dc8e
+const UECodeGen_Private::FArrayPropertyParams UHT_STATICS::NewProp_AdditionalCloudLayers = { "AdditionalCloudLayers", nullptr, (EPropertyFlags)0x0010000000000005, UECodeGen_Private::EPropertyGenFlags::Array, nullptr, nullptr, 1, STRUCT_OFFSET(AUltraDynamicSkyOnlyClouds, AdditionalCloudLayers), EArrayPropertyFlags::None, METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_AdditionalCloudLayers_MetaData), NewProp_AdditionalCloudLayers_MetaData) }; // 49db30341c4fa64097a440ef95355d7716f1dc8e
 const UECodeGen_Private::FFloatPropertyParams UHT_STATICS::NewProp_LayerBottomAltitudeKm = { "LayerBottomAltitudeKm", nullptr, (EPropertyFlags)0x0010000200000005, UECodeGen_Private::EPropertyGenFlags::Float, nullptr, nullptr, 1, STRUCT_OFFSET(AUltraDynamicSkyOnlyClouds, LayerBottomAltitudeKm), METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_LayerBottomAltitudeKm_MetaData), NewProp_LayerBottomAltitudeKm_MetaData) };
 const UECodeGen_Private::FFloatPropertyParams UHT_STATICS::NewProp_LayerHeightKm = { "LayerHeightKm", nullptr, (EPropertyFlags)0x0010000200000005, UECodeGen_Private::EPropertyGenFlags::Float, nullptr, nullptr, 1, STRUCT_OFFSET(AUltraDynamicSkyOnlyClouds, LayerHeightKm), METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_LayerHeightKm_MetaData), NewProp_LayerHeightKm_MetaData) };
 const UECodeGen_Private::FFloatPropertyParams UHT_STATICS::NewProp_CloudScale = { "CloudScale", nullptr, (EPropertyFlags)0x0010000200000005, UECodeGen_Private::EPropertyGenFlags::Float, nullptr, nullptr, 1, STRUCT_OFFSET(AUltraDynamicSkyOnlyClouds, CloudScale), METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_CloudScale_MetaData), NewProp_CloudScale_MetaData) };
@@ -1244,17 +1132,17 @@ AUltraDynamicSkyOnlyClouds::~AUltraDynamicSkyOnlyClouds() {}
 #ifdef UHT_STATICS
 #error UHT_STATICS already defined
 #endif
-#define UHT_STATICS Z_CompiledInDeferFile_FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_UltraDynamicSkyOnlyClouds_h__Script_CloudGeneratorTools_Statics
+#define UHT_STATICS Z_CompiledInDeferFile_FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_UltraDynamicSkyOnlyClouds_h__Script_CloudGeneratorTools_Statics
 struct UHT_STATICS
 {
 	static constexpr FStructRegisterCompiledInInfo ScriptStructInfo[] = {
-		{ Z_Construct_UScriptStruct_FUDSOnlyCloudLayer, Z_Construct_UScriptStruct_FUDSOnlyCloudLayer_Statics::NewStructOps, TEXT("UDSOnlyCloudLayer"),&Z_Registration_Info_UScriptStruct_FUDSOnlyCloudLayer, CONSTRUCT_RELOAD_VERSION_INFO(FStructReloadVersionInfo, sizeof(FUDSOnlyCloudLayer), 2461137567U) },
+		{ Z_Construct_UScriptStruct_FUDSOnlyCloudLayer, Z_Construct_UScriptStruct_FUDSOnlyCloudLayer_Statics::NewStructOps, TEXT("UDSOnlyCloudLayer"),&Z_Registration_Info_UScriptStruct_FUDSOnlyCloudLayer, CONSTRUCT_RELOAD_VERSION_INFO(FStructReloadVersionInfo, sizeof(FUDSOnlyCloudLayer), 1239101492U) },
 	};
 	static constexpr FClassRegisterCompiledInInfo ClassInfo[] = {
-		{ Z_Construct_UClass_AUltraDynamicSkyOnlyClouds, TEXT("AUltraDynamicSkyOnlyClouds"), &Z_Registration_Info_UClass_AUltraDynamicSkyOnlyClouds, CONSTRUCT_RELOAD_VERSION_INFO(FClassReloadVersionInfo, sizeof(AUltraDynamicSkyOnlyClouds), 2730760191U) },
+		{ Z_Construct_UClass_AUltraDynamicSkyOnlyClouds, TEXT("AUltraDynamicSkyOnlyClouds"), &Z_Registration_Info_UClass_AUltraDynamicSkyOnlyClouds, CONSTRUCT_RELOAD_VERSION_INFO(FClassReloadVersionInfo, sizeof(AUltraDynamicSkyOnlyClouds), 3912384033U) },
 	};
 }; // UHT_STATICS 
-static FRegisterCompiledInInfo Z_CompiledInDeferFile_FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_UltraDynamicSkyOnlyClouds_h__Script_CloudGeneratorTools_32c8812b5435a96d24946a0070318afac769c696{
+static FRegisterCompiledInInfo Z_CompiledInDeferFile_FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_UltraDynamicSkyOnlyClouds_h__Script_CloudGeneratorTools_53ce7e83effd251db83429ee179eaf7bc8a950b3{
 	TEXT("/Script/CloudGeneratorTools"),
 	UHT_STATICS::ClassInfo, UE_ARRAY_COUNT(UHT_STATICS::ClassInfo),
 	UHT_STATICS::ScriptStructInfo, UE_ARRAY_COUNT(UHT_STATICS::ScriptStructInfo),

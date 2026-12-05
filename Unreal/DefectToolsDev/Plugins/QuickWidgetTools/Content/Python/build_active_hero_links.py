@@ -5,7 +5,6 @@ import subprocess
 from datetime import datetime
 
 import unreal
-import get_showname
 
 
 LOG_PREFIX = "[BuildActiveHeroLinks]"
@@ -148,12 +147,22 @@ def _get_saved_output_root():
 
 
 def _find_current_show_name():
-    show_name = get_showname.run()
-    if show_name:
-        _log(f"Current show resolved: {show_name}")
-    else:
-        _log_error("Could not find current show folder with _showholder.")
-    return show_name
+    asset_registry = unreal.AssetRegistryHelpers.get_asset_registry()
+    sub_paths = asset_registry.get_sub_paths("/Game", recurse=False)
+    candidate_folders = sorted(
+        path for path in sub_paths if path.split("/")[-1].startswith("_")
+    )
+
+    for folder_path in candidate_folders:
+        folder_name = folder_path.split("/")[-1]
+        showholder_asset_path = f"{folder_path}/_showholder"
+        if unreal.EditorAssetLibrary.does_asset_exist(showholder_asset_path):
+            show_name = folder_name[1:] if folder_name.startswith("_") else folder_name
+            _log(f"Current show resolved: {show_name}")
+            return show_name
+
+    _log_error("Could not find current show folder with _showholder.")
+    return ""
 
 
 def _build_expected_data_asset_path(shot_folder_path, shot_name):

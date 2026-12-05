@@ -434,13 +434,9 @@ struct UHT_STATICS
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "BlueprintType", "true" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** One guide in a portable recipe. Transforms are relative to the generator. */" },
-#endif
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "One guide in a portable recipe. Transforms are relative to the generator." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_LocalTransform_MetaData[] = {
 		{ "Category", "Cloud" },
@@ -555,30 +551,20 @@ struct UHT_STATICS
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "BlueprintType", "true" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Deterministic editable recipe, independent of actor placement and sampling-quality mode. */" },
-#endif
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Deterministic editable recipe, independent of actor placement and sampling-quality mode." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_Version_MetaData[] = {
 		{ "Category", "Cloud" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "// Keep the struct default at 1: legacy serialized assets may omit this value.\n// CaptureRecipe explicitly creates version 2 recipes with authored generator scale.\n" },
-#endif
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Keep the struct default at 1: legacy serialized assets may omit this value.\nCaptureRecipe explicitly creates version 2 recipes with authored generator scale." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_GeneratorScale_MetaData[] = {
 		{ "Category", "Cloud" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Version 2 recipes restore this generator scale. Location and rotation stay where you place the cloud. Version 1 recipes keep the target actor's existing scale." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_Guides_MetaData[] = {
 		{ "Category", "Cloud" },
@@ -901,8 +887,8 @@ struct UHT_STATICS
 // ********** Begin ScriptStruct FCloudRecipe Property Definitions *********************************
 const UECodeGen_Private::FIntPropertyParams UHT_STATICS::NewProp_Version = { "Version", nullptr, (EPropertyFlags)0x0010000000020015, UECodeGen_Private::EPropertyGenFlags::Int, nullptr, nullptr, 1, STRUCT_OFFSET(FCloudRecipe, Version), METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_Version_MetaData), NewProp_Version_MetaData) };
 const UECodeGen_Private::FStructPropertyParams UHT_STATICS::NewProp_GeneratorScale = { "GeneratorScale", nullptr, (EPropertyFlags)0x0010000000000005, UECodeGen_Private::EPropertyGenFlags::Struct, nullptr, nullptr, 1, STRUCT_OFFSET(FCloudRecipe, GeneratorScale), Z_Construct_UScriptStruct_FVector, METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_GeneratorScale_MetaData), NewProp_GeneratorScale_MetaData) };
-const UECodeGen_Private::FStructPropertyParams UHT_STATICS::NewProp_Guides_Inner = { "Guides", nullptr, (EPropertyFlags)0x0000000000000000, UECodeGen_Private::EPropertyGenFlags::Struct, nullptr, nullptr, 1, 0, Z_Construct_UScriptStruct_FCloudGuideRecipe, METADATA_PARAMS(0, nullptr) }; // c852e3265f451023073cdb7799c6c188a4c3a92c
-const UECodeGen_Private::FArrayPropertyParams UHT_STATICS::NewProp_Guides = { "Guides", nullptr, (EPropertyFlags)0x0010000000000005, UECodeGen_Private::EPropertyGenFlags::Array, nullptr, nullptr, 1, STRUCT_OFFSET(FCloudRecipe, Guides), EArrayPropertyFlags::None, METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_Guides_MetaData), NewProp_Guides_MetaData) }; // c852e3265f451023073cdb7799c6c188a4c3a92c
+const UECodeGen_Private::FStructPropertyParams UHT_STATICS::NewProp_Guides_Inner = { "Guides", nullptr, (EPropertyFlags)0x0000000000000000, UECodeGen_Private::EPropertyGenFlags::Struct, nullptr, nullptr, 1, 0, Z_Construct_UScriptStruct_FCloudGuideRecipe, METADATA_PARAMS(0, nullptr) }; // ad6d052b9a90a9480d91633a8d5c23331bd9b682
+const UECodeGen_Private::FArrayPropertyParams UHT_STATICS::NewProp_Guides = { "Guides", nullptr, (EPropertyFlags)0x0010000000000005, UECodeGen_Private::EPropertyGenFlags::Array, nullptr, nullptr, 1, STRUCT_OFFSET(FCloudRecipe, Guides), EArrayPropertyFlags::None, METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_Guides_MetaData), NewProp_Guides_MetaData) }; // ad6d052b9a90a9480d91633a8d5c23331bd9b682
 const UECodeGen_Private::FFloatPropertyParams UHT_STATICS::NewProp_Density = { "Density", nullptr, (EPropertyFlags)0x0010000000000005, UECodeGen_Private::EPropertyGenFlags::Float, nullptr, nullptr, 1, STRUCT_OFFSET(FCloudRecipe, Density), METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_Density_MetaData), NewProp_Density_MetaData) };
 const UECodeGen_Private::FFloatPropertyParams UHT_STATICS::NewProp_Seed = { "Seed", nullptr, (EPropertyFlags)0x0010000000000005, UECodeGen_Private::EPropertyGenFlags::Float, nullptr, nullptr, 1, STRUCT_OFFSET(FCloudRecipe, Seed), METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_Seed_MetaData), NewProp_Seed_MetaData) };
 const UECodeGen_Private::FStructPropertyParams UHT_STATICS::NewProp_CloudColor = { "CloudColor", nullptr, (EPropertyFlags)0x0010000000000005, UECodeGen_Private::EPropertyGenFlags::Struct, nullptr, nullptr, 1, STRUCT_OFFSET(FCloudRecipe, CloudColor), Z_Construct_UScriptStruct_FLinearColor, METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_CloudColor_MetaData), NewProp_CloudColor_MetaData) };
@@ -1074,14 +1060,10 @@ struct UHT_STATICS
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "BlueprintType", "true" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** A saved cloud recipe; it remains editable and is not a baked volume texture. */" },
-#endif
 		{ "IncludePath", "CloudGeneratorActor.h" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "A saved cloud recipe; it remains editable and is not a baked volume texture." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_Recipe_MetaData[] = {
 		{ "Category", "Cloud Preset" },
@@ -1107,7 +1089,7 @@ struct UHT_STATICS
 }; // struct UHT_STATICS
 
 // ********** Begin Class UCloudRecipePreset Property Definitions **********************************
-const UECodeGen_Private::FStructPropertyParams UHT_STATICS::NewProp_Recipe = { "Recipe", nullptr, (EPropertyFlags)0x0010000000000005, UECodeGen_Private::EPropertyGenFlags::Struct, nullptr, nullptr, 1, STRUCT_OFFSET(UCloudRecipePreset, Recipe), Z_Construct_UScriptStruct_FCloudRecipe, METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_Recipe_MetaData), NewProp_Recipe_MetaData) }; // 729803d1335eb1e2fba1326ec12da96c7e72e2bb
+const UECodeGen_Private::FStructPropertyParams UHT_STATICS::NewProp_Recipe = { "Recipe", nullptr, (EPropertyFlags)0x0010000000000005, UECodeGen_Private::EPropertyGenFlags::Struct, nullptr, nullptr, 1, STRUCT_OFFSET(UCloudRecipePreset, Recipe), Z_Construct_UScriptStruct_FCloudRecipe, METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_Recipe_MetaData), NewProp_Recipe_MetaData) }; // eac2aac1d182dc0ae3279860db356b445ec4977d
 const UECodeGen_Private::FStrPropertyParams UHT_STATICS::NewProp_Description = { "Description", nullptr, (EPropertyFlags)0x0010000000000005, UECodeGen_Private::EPropertyGenFlags::Str, nullptr, nullptr, 1, STRUCT_OFFSET(UCloudRecipePreset, Description), METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_Description_MetaData), NewProp_Description_MetaData) };
 const UECodeGen_Private::FPropertyParamsBase* const UHT_STATICS::PropPointers[] = {
 	(const UECodeGen_Private::FPropertyParamsBase*)&UHT_STATICS::NewProp_Recipe,
@@ -1185,15 +1167,11 @@ struct UHT_STATICS
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "BlueprintSpawnableComponent", "" },
 		{ "ClassGroupNames", "Rendering" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** An editor wire outline; the actual shape is evaluated in the cloud material. */" },
-#endif
 		{ "HideCategories", "Mobility VirtualTexture Trigger" },
 		{ "IncludePath", "CloudGeneratorActor.h" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "An editor wire outline; the actual shape is evaluated in the cloud material." },
-#endif
 	};
 #endif // WITH_METADATA
 
@@ -1311,16 +1289,12 @@ struct UHT_STATICS
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "BlueprintType", "true" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Runtime-present authoring guide. Nonuniform sphere scale produces an ellipsoid. */" },
-#endif
 		{ "HideCategories", "Replication Networking Input Collision HLOD Physics" },
 		{ "IncludePath", "CloudGeneratorActor.h" },
 		{ "IsBlueprintBase", "true" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Runtime-present authoring guide. Nonuniform sphere scale produces an ellipsoid." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_GuideShape_MetaData[] = {
 		{ "Category", "Cloud Guide" },
@@ -1549,7 +1523,7 @@ struct UHT_STATICS
 };
 
 // ********** Begin Function ApplyRecipe Property Definitions **************************************
-const UECodeGen_Private::FStructPropertyParams UHT_STATICS::NewProp_Recipe = { "Recipe", nullptr, (EPropertyFlags)0x0010000008000182, UECodeGen_Private::EPropertyGenFlags::Struct, nullptr, nullptr, 1, STRUCT_OFFSET(CloudGeneratorActor_eventApplyRecipe_Parms, Recipe), Z_Construct_UScriptStruct_FCloudRecipe, METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_Recipe_MetaData), NewProp_Recipe_MetaData) }; // 729803d1335eb1e2fba1326ec12da96c7e72e2bb
+const UECodeGen_Private::FStructPropertyParams UHT_STATICS::NewProp_Recipe = { "Recipe", nullptr, (EPropertyFlags)0x0010000008000182, UECodeGen_Private::EPropertyGenFlags::Struct, nullptr, nullptr, 1, STRUCT_OFFSET(CloudGeneratorActor_eventApplyRecipe_Parms, Recipe), Z_Construct_UScriptStruct_FCloudRecipe, METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_Recipe_MetaData), NewProp_Recipe_MetaData) }; // eac2aac1d182dc0ae3279860db356b445ec4977d
 const UECodeGen_Private::FBoolPropertyParams UHT_STATICS::NewProp_ReturnValue = { "ReturnValue", nullptr, (EPropertyFlags)0x0010000000000580, UECodeGen_Private::EPropertyGenFlags::Bool | UECodeGen_Private::EPropertyGenFlags::NativeBool, nullptr, nullptr, 1, sizeof(bool), sizeof(CloudGeneratorActor_eventApplyRecipe_Parms), &UHT_STATICS::NewProp_ReturnValue_SetBit, METADATA_PARAMS(0, nullptr) };
 const UECodeGen_Private::FPropertyParamsBase* const UHT_STATICS::PropPointers[] = {
 	(const UECodeGen_Private::FPropertyParamsBase*)&UHT_STATICS::NewProp_Recipe,
@@ -1605,7 +1579,7 @@ struct UHT_STATICS
 };
 
 // ********** Begin Function CaptureRecipe Property Definitions ************************************
-const UECodeGen_Private::FStructPropertyParams UHT_STATICS::NewProp_ReturnValue = { "ReturnValue", nullptr, (EPropertyFlags)0x0010000000000580, UECodeGen_Private::EPropertyGenFlags::Struct, nullptr, nullptr, 1, STRUCT_OFFSET(CloudGeneratorActor_eventCaptureRecipe_Parms, ReturnValue), Z_Construct_UScriptStruct_FCloudRecipe, METADATA_PARAMS(0, nullptr) }; // 729803d1335eb1e2fba1326ec12da96c7e72e2bb
+const UECodeGen_Private::FStructPropertyParams UHT_STATICS::NewProp_ReturnValue = { "ReturnValue", nullptr, (EPropertyFlags)0x0010000000000580, UECodeGen_Private::EPropertyGenFlags::Struct, nullptr, nullptr, 1, STRUCT_OFFSET(CloudGeneratorActor_eventCaptureRecipe_Parms, ReturnValue), Z_Construct_UScriptStruct_FCloudRecipe, METADATA_PARAMS(0, nullptr) }; // eac2aac1d182dc0ae3279860db356b445ec4977d
 const UECodeGen_Private::FPropertyParamsBase* const UHT_STATICS::PropPointers[] = {
 	(const UECodeGen_Private::FPropertyParamsBase*)&UHT_STATICS::NewProp_ReturnValue,
 };
@@ -1686,13 +1660,9 @@ struct UHT_STATICS
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "Category", "Cloud Generator|Inspection" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** A copy of the 3-by-64 texels, row-major, for inspection and automation. */" },
-#endif
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "A copy of the 3-by-64 texels, row-major, for inspection and automation." },
-#endif
 	};
 #endif // WITH_METADATA
 
@@ -1867,9 +1837,7 @@ struct UHT_STATICS
 		{ "Category", "Cloud Animation" },
 		{ "DisplayName", "Reset Cloud Animation" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Resets Texture Offset and Noise Phase to zero without changing speeds, guides, or appearance controls. Unlock the cloud first." },
-#endif
 	};
 #endif // WITH_METADATA
 
@@ -1987,16 +1955,12 @@ struct UHT_STATICS
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "BlueprintType", "true" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** One rendered cloud volume, driven by up to 64 independently editable shape guides. */" },
-#endif
 		{ "HideCategories", "Replication Networking Input Collision HLOD Physics" },
 		{ "IncludePath", "CloudGeneratorActor.h" },
 		{ "IsBlueprintBase", "true" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "One rendered cloud volume, driven by up to 64 independently editable shape guides." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_SceneRoot_MetaData[] = {
 		{ "Category", "Cloud Generator" },
@@ -2038,9 +2002,7 @@ struct UHT_STATICS
 		{ "Category", "Cloud Appearance|Edge Fall Off" },
 		{ "DisplayName", "Edge Fall Off" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Fade inward from the additive guide boundary while preserving the interior. Low-fog cylinders and boxes use their horizontal perimeter; spheres and ordinary clouds use the full 3D boundary." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_EdgeFallOffDistanceCm_MetaData[] = {
 		{ "Category", "Cloud Appearance|Edge Fall Off" },
@@ -2048,9 +2010,7 @@ struct UHT_STATICS
 		{ "DisplayName", "Edge Fall Off Distance" },
 		{ "EditCondition", "bEdgeFallOff" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Distance inward from the shape boundary, in centimeters. The shader limits it to each shape's usable inner radius so its center can reach full density. Zero makes a hard edge." },
-#endif
 		{ "Units", "cm" },
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_EdgeFallOffContrast_MetaData[] = {
@@ -2060,9 +2020,7 @@ struct UHT_STATICS
 		{ "DisplayName", "Edge Fall Off Contrast" },
 		{ "EditCondition", "bEdgeFallOff" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Curve steepness inside the falloff distance. 1 is linear, values above 1 concentrate density toward the core, and values below 1 fill the transition sooner." },
-#endif
 		{ "UIMax", "8" },
 		{ "UIMin", "0.1" },
 	};
@@ -2106,46 +2064,34 @@ struct UHT_STATICS
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_BillowStyle_MetaData[] = {
 		{ "Category", "Cloud Noise" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Changes the billow pattern independently of the cloud family and shape guides. Classic preserves the original noise." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_CustomShapeNoiseTexture_MetaData[] = {
 		{ "Category", "Cloud Noise" },
 		{ "DisplayName", "Custom Shape Noise Texture" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Optional seamless, linear 3D Volume Texture for large billows. Clear to use the cloud material's default. Ordinary 2D textures are not accepted." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_CustomDetailNoiseTexture_MetaData[] = {
 		{ "Category", "Cloud Noise" },
 		{ "DisplayName", "Custom Detail Noise Texture" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Optional seamless, linear 3D Volume Texture for fine erosion and wisps. Clear to use the cloud material's default. Ordinary 2D textures are not accepted." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_ShapeNoiseLayout_MetaData[] = {
 		{ "Category", "Cloud Noise" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Packed RGB reads different noise patterns from red, green and blue. Grayscale reads only red and reuses it for all three channels." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_DetailNoiseLayout_MetaData[] = {
 		{ "Category", "Cloud Noise" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Packed RGB reads different erosion patterns from red, green and blue. Grayscale reads only red and reuses it for all three channels." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_NoiseTiling_MetaData[] = {
 		{ "Category", "Cloud Noise" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Independent world-axis X, Y and Z noise frequency multipliers. 1 keeps normal size, 0.5 stretches features to twice their length, and 2 halves their length. Type any finite value: negative mirrors the pattern and zero freezes sampling along that axis. Affects the texture pattern, never the guide shape." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_NoiseContrast_MetaData[] = {
 		{ "Category", "Cloud Noise" },
@@ -2153,9 +2099,7 @@ struct UHT_STATICS
 		{ "ClampMin", "0.1" },
 		{ "DisplayName", "Billow Contrast" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Contrast of the large billow formation after texture adjustments. This is the existing Noise Contrast control; 1 preserves its original contrast." },
-#endif
 		{ "UIMax", "3" },
 		{ "UIMin", "0.1" },
 	};
@@ -2163,9 +2107,7 @@ struct UHT_STATICS
 		{ "Category", "Cloud Noise|Texture Adjustments" },
 		{ "DisplayName", "Noise Texture Brightness" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Adds brightness to sampled noise values. Zero is neutral. The slider covers -1 to 1, but typed values may extend beyond it." },
-#endif
 		{ "UIMax", "1" },
 		{ "UIMin", "-1" },
 	};
@@ -2174,9 +2116,7 @@ struct UHT_STATICS
 		{ "ClampMin", "0" },
 		{ "DisplayName", "Noise Texture Contrast" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Contrasts sampled noise around 0.5 before Levels. 1 is neutral; 0 produces a constant value. Typed values may exceed the slider range." },
-#endif
 		{ "UIMax", "4" },
 		{ "UIMin", "0" },
 	};
@@ -2186,9 +2126,7 @@ struct UHT_STATICS
 		{ "ClampMin", "0" },
 		{ "DisplayName", "Levels Input Low" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Input black point in normalized 0 to 1 noise values. If Input High is at or below Input Low, Levels uses a hard threshold at Input Low." },
-#endif
 		{ "UIMax", "1" },
 		{ "UIMin", "0" },
 	};
@@ -2198,9 +2136,7 @@ struct UHT_STATICS
 		{ "ClampMin", "0.001" },
 		{ "DisplayName", "Levels Input Mid" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Photoshop-style midtone gamma. 1 is neutral, values above 1 brighten midtones, and values below 1 darken them." },
-#endif
 		{ "UIMax", "3" },
 		{ "UIMin", "0.1" },
 	};
@@ -2210,9 +2146,7 @@ struct UHT_STATICS
 		{ "ClampMin", "0" },
 		{ "DisplayName", "Levels Input High" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Input white point in normalized 0 to 1 noise values. If at or below Input Low, Levels uses a hard threshold at Input Low." },
-#endif
 		{ "UIMax", "1" },
 		{ "UIMin", "0" },
 	};
@@ -2222,9 +2156,7 @@ struct UHT_STATICS
 		{ "ClampMin", "0" },
 		{ "DisplayName", "Levels Output Low" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Output black-point value from 0 to 1. Output Low may exceed Output High to invert the noise." },
-#endif
 		{ "UIMax", "1" },
 		{ "UIMin", "0" },
 	};
@@ -2234,9 +2166,7 @@ struct UHT_STATICS
 		{ "ClampMin", "0" },
 		{ "DisplayName", "Levels Output High" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Output white-point value from 0 to 1. Output High may be below Output Low to invert the noise." },
-#endif
 		{ "UIMax", "1" },
 		{ "UIMin", "0" },
 	};
@@ -2245,9 +2175,7 @@ struct UHT_STATICS
 		{ "ClampMax", "1" },
 		{ "ClampMin", "0" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Warps the noise sampling coordinates for irregular billows without changing guide positions. Zero adds no artist-controlled warp." },
-#endif
 		{ "UIMax", "1" },
 		{ "UIMin", "0" },
 	};
@@ -2256,18 +2184,14 @@ struct UHT_STATICS
 		{ "DisplayName", "Animated" },
 		{ "DisplayPriority", "0" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Animates the 3D noise inside the fixed guides. Works in a realtime editor viewport and in play. Turning this off freezes the current appearance. Lock Cloud also freezes animation." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_OffsetSpeedX_MetaData[] = {
 		{ "Category", "Cloud Animation" },
 		{ "DisplayName", "Offset Speed X" },
 		{ "DisplayPriority", "1" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Noise travel along world X in centimeters per second. Negative values reverse travel. The guides stay in place." },
-#endif
 		{ "Units", "cm/s" },
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_OffsetSpeedY_MetaData[] = {
@@ -2275,9 +2199,7 @@ struct UHT_STATICS
 		{ "DisplayName", "Offset Speed Y" },
 		{ "DisplayPriority", "2" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Noise travel along world Y in centimeters per second. Negative values reverse travel. The guides stay in place." },
-#endif
 		{ "Units", "cm/s" },
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_OffsetSpeedZ_MetaData[] = {
@@ -2285,9 +2207,7 @@ struct UHT_STATICS
 		{ "DisplayName", "Offset Speed Z" },
 		{ "DisplayPriority", "3" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Noise travel along world Z in centimeters per second. Negative values reverse travel. The guides stay in place." },
-#endif
 		{ "Units", "cm/s" },
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_PhaseSpeed_MetaData[] = {
@@ -2295,26 +2215,20 @@ struct UHT_STATICS
 		{ "DisplayName", "Phase Speed" },
 		{ "DisplayPriority", "4" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Noise evolution in phase units per second. Different noise layers move at different rates to reshape the billows. Zero stops evolution; negative values reverse it." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_TextureOffsetCm_MetaData[] = {
 		{ "Category", "Cloud Animation" },
 		{ "DisplayName", "Texture Offset" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Current saved noise travel in world-axis centimeters. With Animated off, key this directly in Sequencer for deterministic animation and scrubbing." },
-#endif
 		{ "Units", "cm" },
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_NoisePhase_MetaData[] = {
 		{ "Category", "Cloud Animation" },
 		{ "DisplayName", "Noise Phase" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Current saved noise evolution. With Animated off, key this directly in Sequencer for deterministic animation and scrubbing. Zero with zero Texture Offset preserves the original cloud." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_LargeBreakupAmount_MetaData[] = {
 		{ "Category", "Large Breakup" },
@@ -2323,9 +2237,7 @@ struct UHT_STATICS
 		{ "DisplayName", "Amount" },
 		{ "DisplayPriority", "0" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Independent subtractive 3D noise through the whole cloud, including its solid interior. 0 disables breakup; 1 allows fully open gaps. Does not change the guides." },
-#endif
 		{ "UIMax", "1" },
 		{ "UIMin", "0" },
 	};
@@ -2335,9 +2247,7 @@ struct UHT_STATICS
 		{ "DisplayName", "Scale X" },
 		{ "DisplayPriority", "1" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Approximate breakup feature size along world X, in centimeters. Larger values stretch the gaps along this axis. Independent of billow tiling and guide scale." },
-#endif
 		{ "Units", "cm" },
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_LargeBreakupScaleY_MetaData[] = {
@@ -2346,9 +2256,7 @@ struct UHT_STATICS
 		{ "DisplayName", "Scale Y" },
 		{ "DisplayPriority", "2" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Approximate breakup feature size along world Y, in centimeters. Larger values stretch the gaps along this axis. Independent of billow tiling and guide scale." },
-#endif
 		{ "Units", "cm" },
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_LargeBreakupScaleZ_MetaData[] = {
@@ -2357,9 +2265,7 @@ struct UHT_STATICS
 		{ "DisplayName", "Scale Z" },
 		{ "DisplayPriority", "3" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Approximate breakup feature size along world Z, in centimeters. Larger values stretch the gaps along this axis. Independent of billow tiling and guide scale." },
-#endif
 		{ "Units", "cm" },
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_LargeBreakupBrightness_MetaData[] = {
@@ -2367,9 +2273,7 @@ struct UHT_STATICS
 		{ "DisplayName", "Brightness" },
 		{ "DisplayPriority", "4" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Brightness of the subtractive mask. Higher values remove more cloud; lower values preserve more. 0 is neutral. Independent of the existing noise texture adjustments." },
-#endif
 		{ "UIMax", "1" },
 		{ "UIMin", "-1" },
 	};
@@ -2379,9 +2283,7 @@ struct UHT_STATICS
 		{ "DisplayName", "Contrast" },
 		{ "DisplayPriority", "5" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Contrast of the subtractive mask around 0.5. Higher values separate solid masses from gaps more sharply. 1 is neutral. Typed values may exceed the slider range." },
-#endif
 		{ "UIMax", "8" },
 		{ "UIMin", "0" },
 	};
@@ -2402,9 +2304,7 @@ struct UHT_STATICS
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_Quality_MetaData[] = {
 		{ "Category", "Cloud Quality" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Cinematic improves volume and shadow sampling. It preserves the shape, seed and density and costs more to render." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_VolumeResolution_MetaData[] = {
 		{ "Category", "Cloud Quality" },
@@ -2412,36 +2312,28 @@ struct UHT_STATICS
 		{ "ClampMin", "32" },
 		{ "DisplayName", "Volume Resolution" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Voxels per axis; X, Y and Z change together, from 32 to 512. Higher values can improve fine volume detail at greater memory and rendering cost; renderer sampling limits may cap the visible gain. Guide size, world-space noise scale and density stay unchanged. Saved in presets; adjustable while locked." },
-#endif
 		{ "UIMax", "512" },
 		{ "UIMin", "32" },
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_CloudStyle_MetaData[] = {
 		{ "Category", "Cloud Appearance" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "The cloud family. Load a preset to also arrange its shape guides." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_WispStrength_MetaData[] = {
 		{ "Category", "Cloud Detail" },
 		{ "ClampMax", "1" },
 		{ "ClampMin", "0" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Adds directional wisps while retaining the guide shape." },
-#endif
 		{ "UIMax", "1" },
 		{ "UIMin", "0" },
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_WispStretch_MetaData[] = {
 		{ "Category", "Cloud Detail" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Stretches only the wisp pattern, independently of guide scale. Use a larger X for long cirrus strands." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_WispDirectionDegrees_MetaData[] = {
 		{ "Category", "Cloud Detail" },
@@ -2456,9 +2348,7 @@ struct UHT_STATICS
 		{ "ClampMax", "1" },
 		{ "ClampMin", "0" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Adds density variation inside the cloud without changing its outer guide shape." },
-#endif
 		{ "UIMax", "1" },
 		{ "UIMin", "0" },
 	};
@@ -2467,9 +2357,7 @@ struct UHT_STATICS
 		{ "ClampMax", "1" },
 		{ "ClampMin", "-1" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Changes density from the bottom to the top. Zero preserves even density." },
-#endif
 		{ "UIMax", "1" },
 		{ "UIMin", "-1" },
 	};
@@ -2477,91 +2365,69 @@ struct UHT_STATICS
 		{ "Category", "Cloud Detail" },
 		{ "ClampMin", "1" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Height of the vertical density profile above the generator. This stays fixed when guides move." },
-#endif
 		{ "Units", "cm" },
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_bGroundFog_MetaData[] = {
 		{ "Category", "Low Fog" },
 		{ "DisplayName", "Ground Fog" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Use the low-fog material's ground mask and shallow volume bounds. The ground plane follows the generator's world Z; it does not conform to terrain." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_GroundOffsetCm_MetaData[] = {
 		{ "Category", "Low Fog" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Ground plane height above the generator's world Z. Negative values lower it." },
-#endif
 		{ "Units", "cm" },
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_GroundFadeCm_MetaData[] = {
 		{ "Category", "Low Fog" },
 		{ "ClampMin", "0" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Soft transition above the ground plane. Zero makes a hard floor." },
-#endif
 		{ "Units", "cm" },
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_FogHeightCm_MetaData[] = {
 		{ "Category", "Low Fog" },
 		{ "ClampMin", "0.1" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Maximum fog height above the ground plane. The rolling noise and guides shape the fog beneath this ceiling." },
-#endif
 		{ "Units", "cm" },
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_HeightFalloff_MetaData[] = {
 		{ "Category", "Low Fog" },
 		{ "ClampMin", "0.01" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Density fade toward the fog ceiling. Larger values keep more density close to the floor." },
-#endif
 		{ "UIMax", "8" },
 		{ "UIMin", "0.1" },
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_Preset_MetaData[] = {
 		{ "Category", "Cloud Presets" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Choose a saved cloud, then press Load Preset. Location and rotation stay unchanged; new recipes restore their authored generator scale." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_bUseDefaultPresetOnFirstPlacement_MetaData[] = {
 		{ "Category", "Cloud Presets" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Apply the assigned Preset once when a new actor is placed or spawned. Existing saved actors and reconstructed actors are never reset. Requires a valid Preset and no existing guides." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_PresetName_MetaData[] = {
 		{ "Category", "Cloud Presets" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Name for Save Preset. A new unique asset is created in Preset Save Folder; existing presets are never overwritten." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_PresetSaveDirectory_MetaData[] = {
 		{ "Category", "Cloud Presets" },
 		{ "DisplayName", "Preset Save Folder" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Project Content folder for newly saved recipes, expressed as /Game/Folder. Plugin content is never overwritten. Defaults to /Game/OnlyClouds/Presets." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_bLocked_MetaData[] = {
 		{ "Category", "Cloud Presets" },
 		{ "DisplayName", "Locked" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Lock protects the recipe and guides. You can still move the complete generator or change rendering quality." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_WorkflowStatus_MetaData[] = {
 		{ "Category", "Cloud Presets" },
@@ -2601,13 +2467,9 @@ struct UHT_STATICS
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_bDefaultPresetPlacementHandled_MetaData[] = {
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "// Serialized so duplication and Blueprint reinstancing retain this decision.\n" },
-#endif
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Serialized so duplication and Blueprint reinstancing retain this decision." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_LockedRecipe_MetaData[] = {
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
@@ -2746,14 +2608,14 @@ struct UHT_STATICS
 	static FTypeConstructFunc* DependentSingletons[];
 	static constexpr FClassFunctionLinkInfo FuncInfo[] = {
 		{ &Z_Construct_UFunction_ACloudGeneratorActor_AddGuide, "AddGuide" }, // 023949ae809ae2a535685408a3857cffe1cf66f2
-		{ &Z_Construct_UFunction_ACloudGeneratorActor_ApplyRecipe, "ApplyRecipe" }, // 57aaa842a36a55e0d960f2b0d5a4f804741834bb
-		{ &Z_Construct_UFunction_ACloudGeneratorActor_CaptureRecipe, "CaptureRecipe" }, // dd9a97fb7c595237a407e82ebe1ec134ca183017
+		{ &Z_Construct_UFunction_ACloudGeneratorActor_ApplyRecipe, "ApplyRecipe" }, // 81cda07d3137b778ace1b47622d2cbca481c149e
+		{ &Z_Construct_UFunction_ACloudGeneratorActor_CaptureRecipe, "CaptureRecipe" }, // 3811e66cb5abfbcf116d73126d5c8cf520e08397
 		{ &Z_Construct_UFunction_ACloudGeneratorActor_GenerateVariation, "GenerateVariation" }, // 07b967bb6428b79ffc16c0dcb32d5d1576a56be2
-		{ &Z_Construct_UFunction_ACloudGeneratorActor_GetEncodedGuideData, "GetEncodedGuideData" }, // 200c697541498b2adabd53b6899f8376a06544df
+		{ &Z_Construct_UFunction_ACloudGeneratorActor_GetEncodedGuideData, "GetEncodedGuideData" }, // b2d6b0478b690a7ae8c0a289549a3fed89a10a70
 		{ &Z_Construct_UFunction_ACloudGeneratorActor_LoadPreset, "LoadPreset" }, // 3a3d49cf0fcb0a80c5622226e16e564195b982fa
 		{ &Z_Construct_UFunction_ACloudGeneratorActor_LockCloud, "LockCloud" }, // ee25ad368ba00adc65e0c21abf822346836fc797
 		{ &Z_Construct_UFunction_ACloudGeneratorActor_RefreshCloud, "RefreshCloud" }, // 872e2438acb6c0b5d250808e7967eeb1fab6833e
-		{ &Z_Construct_UFunction_ACloudGeneratorActor_ResetCloudAnimation, "ResetCloudAnimation" }, // 3ca518839b588e180b4759adcb6300517b796aa9
+		{ &Z_Construct_UFunction_ACloudGeneratorActor_ResetCloudAnimation, "ResetCloudAnimation" }, // 6e0b9da4d1fd89f8178d8c6d74b579daa64f9e98
 		{ &Z_Construct_UFunction_ACloudGeneratorActor_SavePreset, "SavePreset" }, // 0c06c43f96999a442ab1bc4a940a98c46620055f
 		{ &Z_Construct_UFunction_ACloudGeneratorActor_UnlockCloud, "UnlockCloud" }, // 3c711ddc08d2a3e57c5834bd5d42b12ad84c0c6e
 	};
@@ -2845,7 +2707,7 @@ const UECodeGen_Private::FStructPropertyParams UHT_STATICS::NewProp_BoundsCenter
 const UECodeGen_Private::FFloatPropertyParams UHT_STATICS::NewProp_ComputedExtinctionScale = { "ComputedExtinctionScale", nullptr, (EPropertyFlags)0x0010040000022815, UECodeGen_Private::EPropertyGenFlags::Float, nullptr, nullptr, 1, STRUCT_OFFSET(ACloudGeneratorActor, ComputedExtinctionScale), METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_ComputedExtinctionScale_MetaData), NewProp_ComputedExtinctionScale_MetaData) };
 const UECodeGen_Private::FObjectPropertyParams UHT_STATICS::NewProp_GuideDataTexture = { "GuideDataTexture", nullptr, (EPropertyFlags)0x0114040000222815, UECodeGen_Private::EPropertyGenFlags::Object | UECodeGen_Private::EPropertyGenFlags::ObjectPtr, nullptr, nullptr, 1, STRUCT_OFFSET(ACloudGeneratorActor, GuideDataTexture), Z_Construct_UClass_UTexture2D, METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_GuideDataTexture_MetaData), NewProp_GuideDataTexture_MetaData) };
 const UECodeGen_Private::FBoolPropertyParams UHT_STATICS::NewProp_bDefaultPresetPlacementHandled = { "bDefaultPresetPlacementHandled", nullptr, (EPropertyFlags)0x0040000000000000, UECodeGen_Private::EPropertyGenFlags::Bool | UECodeGen_Private::EPropertyGenFlags::NativeBool, nullptr, nullptr, 1, sizeof(bool), sizeof(ACloudGeneratorActor), &UHT_STATICS::NewProp_bDefaultPresetPlacementHandled_SetBit, METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_bDefaultPresetPlacementHandled_MetaData), NewProp_bDefaultPresetPlacementHandled_MetaData) };
-const UECodeGen_Private::FStructPropertyParams UHT_STATICS::NewProp_LockedRecipe = { "LockedRecipe", nullptr, (EPropertyFlags)0x0040000000000000, UECodeGen_Private::EPropertyGenFlags::Struct, nullptr, nullptr, 1, STRUCT_OFFSET(ACloudGeneratorActor, LockedRecipe), Z_Construct_UScriptStruct_FCloudRecipe, METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_LockedRecipe_MetaData), NewProp_LockedRecipe_MetaData) }; // 729803d1335eb1e2fba1326ec12da96c7e72e2bb
+const UECodeGen_Private::FStructPropertyParams UHT_STATICS::NewProp_LockedRecipe = { "LockedRecipe", nullptr, (EPropertyFlags)0x0040000000000000, UECodeGen_Private::EPropertyGenFlags::Struct, nullptr, nullptr, 1, STRUCT_OFFSET(ACloudGeneratorActor, LockedRecipe), Z_Construct_UScriptStruct_FCloudRecipe, METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_LockedRecipe_MetaData), NewProp_LockedRecipe_MetaData) }; // eac2aac1d182dc0ae3279860db356b445ec4977d
 const UECodeGen_Private::FObjectPropertyParams UHT_STATICS::NewProp_DynamicMaterial = { "DynamicMaterial", nullptr, (EPropertyFlags)0x0144000000202000, UECodeGen_Private::EPropertyGenFlags::Object | UECodeGen_Private::EPropertyGenFlags::ObjectPtr, nullptr, nullptr, 1, STRUCT_OFFSET(ACloudGeneratorActor, DynamicMaterial), Z_Construct_UClass_UMaterialInstanceDynamic, METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_DynamicMaterial_MetaData), NewProp_DynamicMaterial_MetaData) };
 const UECodeGen_Private::FObjectPropertyParams UHT_STATICS::NewProp_CurrentBaseMaterial = { "CurrentBaseMaterial", nullptr, (EPropertyFlags)0x0144000000202000, UECodeGen_Private::EPropertyGenFlags::Object | UECodeGen_Private::EPropertyGenFlags::ObjectPtr, nullptr, nullptr, 1, STRUCT_OFFSET(ACloudGeneratorActor, CurrentBaseMaterial), Z_Construct_UClass_UMaterialInterface, METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_CurrentBaseMaterial_MetaData), NewProp_CurrentBaseMaterial_MetaData) };
 const UECodeGen_Private::FPropertyParamsBase* const UHT_STATICS::PropPointers[] = {
@@ -3008,16 +2870,12 @@ struct UHT_STATICS
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "BlueprintType", "true" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Placed low-fog variant with the complete editable cloud-recipe workflow. */" },
-#endif
 		{ "HideCategories", "Replication Networking Input Collision HLOD Physics Replication Networking Input Collision HLOD Physics" },
 		{ "IncludePath", "CloudGeneratorActor.h" },
 		{ "IsBlueprintBase", "true" },
 		{ "ModuleRelativePath", "Public/CloudGeneratorActor.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Placed low-fog variant with the complete editable cloud-recipe workflow." },
-#endif
 	};
 #endif // WITH_METADATA
 
@@ -3091,7 +2949,7 @@ ALowFogGeneratorActor::~ALowFogGeneratorActor() {}
 #ifdef UHT_STATICS
 #error UHT_STATICS already defined
 #endif
-#define UHT_STATICS Z_CompiledInDeferFile_FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h__Script_CloudGeneratorTools_Statics
+#define UHT_STATICS Z_CompiledInDeferFile_FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h__Script_CloudGeneratorTools_Statics
 struct UHT_STATICS
 {
 	static constexpr FEnumRegisterCompiledInInfo EnumInfo[] = {
@@ -3103,18 +2961,18 @@ struct UHT_STATICS
 		{ Z_Construct_UEnum_CloudGeneratorTools_ECloudNoiseLayout, TEXT("ECloudNoiseLayout"), &ZRIE_ECloudNoiseLayout, CONSTRUCT_RELOAD_VERSION_INFO(FEnumReloadVersionInfo, 223140197U) },
 	};
 	static constexpr FStructRegisterCompiledInInfo ScriptStructInfo[] = {
-		{ Z_Construct_UScriptStruct_FCloudGuideRecipe, Z_Construct_UScriptStruct_FCloudGuideRecipe_Statics::NewStructOps, TEXT("CloudGuideRecipe"),&Z_Registration_Info_UScriptStruct_FCloudGuideRecipe, CONSTRUCT_RELOAD_VERSION_INFO(FStructReloadVersionInfo, sizeof(FCloudGuideRecipe), 3360875302U) },
-		{ Z_Construct_UScriptStruct_FCloudRecipe, Z_Construct_UScriptStruct_FCloudRecipe_Statics::NewStructOps, TEXT("CloudRecipe"),&Z_Registration_Info_UScriptStruct_FCloudRecipe, CONSTRUCT_RELOAD_VERSION_INFO(FStructReloadVersionInfo, sizeof(FCloudRecipe), 1922565073U) },
+		{ Z_Construct_UScriptStruct_FCloudGuideRecipe, Z_Construct_UScriptStruct_FCloudGuideRecipe_Statics::NewStructOps, TEXT("CloudGuideRecipe"),&Z_Registration_Info_UScriptStruct_FCloudGuideRecipe, CONSTRUCT_RELOAD_VERSION_INFO(FStructReloadVersionInfo, sizeof(FCloudGuideRecipe), 2909603115U) },
+		{ Z_Construct_UScriptStruct_FCloudRecipe, Z_Construct_UScriptStruct_FCloudRecipe_Statics::NewStructOps, TEXT("CloudRecipe"),&Z_Registration_Info_UScriptStruct_FCloudRecipe, CONSTRUCT_RELOAD_VERSION_INFO(FStructReloadVersionInfo, sizeof(FCloudRecipe), 3938626241U) },
 	};
 	static constexpr FClassRegisterCompiledInInfo ClassInfo[] = {
-		{ Z_Construct_UClass_UCloudRecipePreset, TEXT("UCloudRecipePreset"), &Z_Registration_Info_UClass_UCloudRecipePreset, CONSTRUCT_RELOAD_VERSION_INFO(FClassReloadVersionInfo, sizeof(UCloudRecipePreset), 3718918918U) },
-		{ Z_Construct_UClass_UCloudGuideShapeComponent, TEXT("UCloudGuideShapeComponent"), &Z_Registration_Info_UClass_UCloudGuideShapeComponent, CONSTRUCT_RELOAD_VERSION_INFO(FClassReloadVersionInfo, sizeof(UCloudGuideShapeComponent), 1685104884U) },
-		{ Z_Construct_UClass_ACloudGuideActor, TEXT("ACloudGuideActor"), &Z_Registration_Info_UClass_ACloudGuideActor, CONSTRUCT_RELOAD_VERSION_INFO(FClassReloadVersionInfo, sizeof(ACloudGuideActor), 1713803375U) },
-		{ Z_Construct_UClass_ACloudGeneratorActor, TEXT("ACloudGeneratorActor"), &Z_Registration_Info_UClass_ACloudGeneratorActor, CONSTRUCT_RELOAD_VERSION_INFO(FClassReloadVersionInfo, sizeof(ACloudGeneratorActor), 3733379963U) },
-		{ Z_Construct_UClass_ALowFogGeneratorActor, TEXT("ALowFogGeneratorActor"), &Z_Registration_Info_UClass_ALowFogGeneratorActor, CONSTRUCT_RELOAD_VERSION_INFO(FClassReloadVersionInfo, sizeof(ALowFogGeneratorActor), 248211971U) },
+		{ Z_Construct_UClass_UCloudRecipePreset, TEXT("UCloudRecipePreset"), &Z_Registration_Info_UClass_UCloudRecipePreset, CONSTRUCT_RELOAD_VERSION_INFO(FClassReloadVersionInfo, sizeof(UCloudRecipePreset), 4088851202U) },
+		{ Z_Construct_UClass_UCloudGuideShapeComponent, TEXT("UCloudGuideShapeComponent"), &Z_Registration_Info_UClass_UCloudGuideShapeComponent, CONSTRUCT_RELOAD_VERSION_INFO(FClassReloadVersionInfo, sizeof(UCloudGuideShapeComponent), 3543417050U) },
+		{ Z_Construct_UClass_ACloudGuideActor, TEXT("ACloudGuideActor"), &Z_Registration_Info_UClass_ACloudGuideActor, CONSTRUCT_RELOAD_VERSION_INFO(FClassReloadVersionInfo, sizeof(ACloudGuideActor), 2494293691U) },
+		{ Z_Construct_UClass_ACloudGeneratorActor, TEXT("ACloudGeneratorActor"), &Z_Registration_Info_UClass_ACloudGeneratorActor, CONSTRUCT_RELOAD_VERSION_INFO(FClassReloadVersionInfo, sizeof(ACloudGeneratorActor), 3462435410U) },
+		{ Z_Construct_UClass_ALowFogGeneratorActor, TEXT("ALowFogGeneratorActor"), &Z_Registration_Info_UClass_ALowFogGeneratorActor, CONSTRUCT_RELOAD_VERSION_INFO(FClassReloadVersionInfo, sizeof(ALowFogGeneratorActor), 3605272103U) },
 	};
 }; // UHT_STATICS 
-static FRegisterCompiledInInfo Z_CompiledInDeferFile_FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h__Script_CloudGeneratorTools_1ca1194682f30e5b0efcad2a148156df4c9a4c88{
+static FRegisterCompiledInInfo Z_CompiledInDeferFile_FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h__Script_CloudGeneratorTools_741036d18330bbe5ce67f55e4a9b785513cb765c{
 	TEXT("/Script/CloudGeneratorTools"),
 	UHT_STATICS::ClassInfo, UE_ARRAY_COUNT(UHT_STATICS::ClassInfo),
 	UHT_STATICS::ScriptStructInfo, UE_ARRAY_COUNT(UHT_STATICS::ScriptStructInfo),

@@ -24,7 +24,7 @@ struct FLinearColor;
 struct Z_Construct_UScriptStruct_FCloudGuideRecipe_Statics;
 CLOUDGENERATORTOOLS_API UScriptStruct* Z_Construct_UScriptStruct_FCloudGuideRecipe(ETypeConstructPhase);
 
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_67_GENERATED_BODY \
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_67_GENERATED_BODY \
 	friend struct ::Z_Construct_UScriptStruct_FCloudGuideRecipe_Statics; \
 	UE_NODEBUG static UScriptStruct* StaticStruct() { return Z_Construct_UScriptStruct_FCloudGuideRecipe(ETypeConstructPhase::Inner); }
 
@@ -36,7 +36,7 @@ struct FCloudGuideRecipe;
 struct Z_Construct_UScriptStruct_FCloudRecipe_Statics;
 CLOUDGENERATORTOOLS_API UScriptStruct* Z_Construct_UScriptStruct_FCloudRecipe(ETypeConstructPhase);
 
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_80_GENERATED_BODY \
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_80_GENERATED_BODY \
 	friend struct ::Z_Construct_UScriptStruct_FCloudRecipe_Statics; \
 	UE_NODEBUG static UScriptStruct* StaticStruct() { return Z_Construct_UScriptStruct_FCloudRecipe(ETypeConstructPhase::Inner); }
 
@@ -48,7 +48,7 @@ struct FCloudRecipe;
 struct Z_Construct_UClass_UCloudRecipePreset_Statics;
 CLOUDGENERATORTOOLS_API UClass* Z_Construct_UClass_UCloudRecipePreset(ETypeConstructPhase);
 
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_148_INCLASS_NO_PURE_DECLS \
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_148_INCLASS_NO_PURE_DECLS \
 private: \
 	friend struct ::Z_Construct_UClass_UCloudRecipePreset_Statics; \
 	friend CLOUDGENERATORTOOLS_API UClass* ::Z_Construct_UClass_UCloudRecipePreset(ETypeConstructPhase); \
@@ -57,7 +57,7 @@ public: \
 	DECLARE_SERIALIZER(UCloudRecipePreset)
 
 
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_148_ENHANCED_CONSTRUCTORS \
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_148_ENHANCED_CONSTRUCTORS \
 	/** Standard constructor, called after all reflected properties have been initialized */ \
 	NO_API UCloudRecipePreset(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get()); \
 	/** Deleted move- and copy-constructors, should never be used */ \
@@ -69,12 +69,12 @@ public: \
 	NO_API virtual ~UCloudRecipePreset();
 
 
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_145_PROLOG
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_148_GENERATED_BODY \
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_145_PROLOG
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_148_GENERATED_BODY \
 PRAGMA_DISABLE_DEPRECATION_WARNINGS \
 public: \
-	FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_148_INCLASS_NO_PURE_DECLS \
-	FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_148_ENHANCED_CONSTRUCTORS \
+	FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_148_INCLASS_NO_PURE_DECLS \
+	FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_148_ENHANCED_CONSTRUCTORS \
 private: \
 PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
@@ -87,7 +87,7 @@ class UCloudRecipePreset;
 struct Z_Construct_UClass_UCloudGuideShapeComponent_Statics;
 CLOUDGENERATORTOOLS_API UClass* Z_Construct_UClass_UCloudGuideShapeComponent(ETypeConstructPhase);
 
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_158_INCLASS_NO_PURE_DECLS \
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_158_INCLASS_NO_PURE_DECLS \
 private: \
 	friend struct ::Z_Construct_UClass_UCloudGuideShapeComponent_Statics; \
 	friend CLOUDGENERATORTOOLS_API UClass* ::Z_Construct_UClass_UCloudGuideShapeComponent(ETypeConstructPhase); \
@@ -96,7 +96,7 @@ public: \
 	DECLARE_SERIALIZER(UCloudGuideShapeComponent)
 
 
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_158_ENHANCED_CONSTRUCTORS \
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_158_ENHANCED_CONSTRUCTORS \
 	/** Deleted move- and copy-constructors, should never be used */ \
 	UCloudGuideShapeComponent(UCloudGuideShapeComponent&&) = delete; \
 	UCloudGuideShapeComponent(const UCloudGuideShapeComponent&) = delete; \
@@ -106,12 +106,12 @@ public: \
 	NO_API virtual ~UCloudGuideShapeComponent();
 
 
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_155_PROLOG
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_158_GENERATED_BODY \
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_155_PROLOG
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_158_GENERATED_BODY \
 PRAGMA_DISABLE_DEPRECATION_WARNINGS \
 public: \
-	FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_158_INCLASS_NO_PURE_DECLS \
-	FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_158_ENHANCED_CONSTRUCTORS \
+	FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_158_INCLASS_NO_PURE_DECLS \
+	FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_158_ENHANCED_CONSTRUCTORS \
 private: \
 PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
@@ -121,14 +121,14 @@ class UCloudGuideShapeComponent;
 // ********** End Class UCloudGuideShapeComponent **************************************************
 
 // ********** Begin Class ACloudGuideActor *********************************************************
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_169_RPC_WRAPPERS_NO_PURE_DECLS \
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_169_RPC_WRAPPERS_NO_PURE_DECLS \
 	DECLARE_FUNCTION(execNotifyGenerator);
 
 
 struct Z_Construct_UClass_ACloudGuideActor_Statics;
 CLOUDGENERATORTOOLS_API UClass* Z_Construct_UClass_ACloudGuideActor(ETypeConstructPhase);
 
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_169_INCLASS_NO_PURE_DECLS \
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_169_INCLASS_NO_PURE_DECLS \
 private: \
 	friend struct ::Z_Construct_UClass_ACloudGuideActor_Statics; \
 	friend CLOUDGENERATORTOOLS_API UClass* ::Z_Construct_UClass_ACloudGuideActor(ETypeConstructPhase); \
@@ -137,7 +137,7 @@ public: \
 	DECLARE_SERIALIZER(ACloudGuideActor)
 
 
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_169_ENHANCED_CONSTRUCTORS \
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_169_ENHANCED_CONSTRUCTORS \
 	/** Deleted move- and copy-constructors, should never be used */ \
 	ACloudGuideActor(ACloudGuideActor&&) = delete; \
 	ACloudGuideActor(const ACloudGuideActor&) = delete; \
@@ -147,13 +147,13 @@ public: \
 	NO_API virtual ~ACloudGuideActor();
 
 
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_166_PROLOG
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_169_GENERATED_BODY \
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_166_PROLOG
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_169_GENERATED_BODY \
 PRAGMA_DISABLE_DEPRECATION_WARNINGS \
 public: \
-	FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_169_RPC_WRAPPERS_NO_PURE_DECLS \
-	FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_169_INCLASS_NO_PURE_DECLS \
-	FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_169_ENHANCED_CONSTRUCTORS \
+	FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_169_RPC_WRAPPERS_NO_PURE_DECLS \
+	FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_169_INCLASS_NO_PURE_DECLS \
+	FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_169_ENHANCED_CONSTRUCTORS \
 private: \
 PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
@@ -163,7 +163,7 @@ class ACloudGuideActor;
 // ********** End Class ACloudGuideActor ***********************************************************
 
 // ********** Begin Class ACloudGeneratorActor *****************************************************
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_214_RPC_WRAPPERS_NO_PURE_DECLS \
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_214_RPC_WRAPPERS_NO_PURE_DECLS \
 	DECLARE_FUNCTION(execGetEncodedGuideData); \
 	DECLARE_FUNCTION(execRefreshCloud); \
 	DECLARE_FUNCTION(execAddGuide); \
@@ -180,7 +180,7 @@ class ACloudGuideActor;
 struct Z_Construct_UClass_ACloudGeneratorActor_Statics;
 CLOUDGENERATORTOOLS_API UClass* Z_Construct_UClass_ACloudGeneratorActor(ETypeConstructPhase);
 
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_214_INCLASS_NO_PURE_DECLS \
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_214_INCLASS_NO_PURE_DECLS \
 private: \
 	friend struct ::Z_Construct_UClass_ACloudGeneratorActor_Statics; \
 	friend CLOUDGENERATORTOOLS_API UClass* ::Z_Construct_UClass_ACloudGeneratorActor(ETypeConstructPhase); \
@@ -189,7 +189,7 @@ public: \
 	DECLARE_SERIALIZER(ACloudGeneratorActor)
 
 
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_214_ENHANCED_CONSTRUCTORS \
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_214_ENHANCED_CONSTRUCTORS \
 	/** Deleted move- and copy-constructors, should never be used */ \
 	ACloudGeneratorActor(ACloudGeneratorActor&&) = delete; \
 	ACloudGeneratorActor(const ACloudGeneratorActor&) = delete; \
@@ -199,13 +199,13 @@ public: \
 	NO_API virtual ~ACloudGeneratorActor();
 
 
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_211_PROLOG
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_214_GENERATED_BODY \
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_211_PROLOG
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_214_GENERATED_BODY \
 PRAGMA_DISABLE_DEPRECATION_WARNINGS \
 public: \
-	FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_214_RPC_WRAPPERS_NO_PURE_DECLS \
-	FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_214_INCLASS_NO_PURE_DECLS \
-	FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_214_ENHANCED_CONSTRUCTORS \
+	FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_214_RPC_WRAPPERS_NO_PURE_DECLS \
+	FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_214_INCLASS_NO_PURE_DECLS \
+	FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_214_ENHANCED_CONSTRUCTORS \
 private: \
 PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
@@ -218,7 +218,7 @@ class ACloudGeneratorActor;
 struct Z_Construct_UClass_ALowFogGeneratorActor_Statics;
 CLOUDGENERATORTOOLS_API UClass* Z_Construct_UClass_ALowFogGeneratorActor(ETypeConstructPhase);
 
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_467_INCLASS_NO_PURE_DECLS \
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_467_INCLASS_NO_PURE_DECLS \
 private: \
 	friend struct ::Z_Construct_UClass_ALowFogGeneratorActor_Statics; \
 	friend CLOUDGENERATORTOOLS_API UClass* ::Z_Construct_UClass_ALowFogGeneratorActor(ETypeConstructPhase); \
@@ -227,7 +227,7 @@ public: \
 	DECLARE_SERIALIZER(ALowFogGeneratorActor)
 
 
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_467_ENHANCED_CONSTRUCTORS \
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_467_ENHANCED_CONSTRUCTORS \
 	/** Deleted move- and copy-constructors, should never be used */ \
 	ALowFogGeneratorActor(ALowFogGeneratorActor&&) = delete; \
 	ALowFogGeneratorActor(const ALowFogGeneratorActor&) = delete; \
@@ -237,12 +237,12 @@ public: \
 	NO_API virtual ~ALowFogGeneratorActor();
 
 
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_464_PROLOG
-#define FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_467_GENERATED_BODY \
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_464_PROLOG
+#define FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_467_GENERATED_BODY \
 PRAGMA_DISABLE_DEPRECATION_WARNINGS \
 public: \
-	FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_467_INCLASS_NO_PURE_DECLS \
-	FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_467_ENHANCED_CONSTRUCTORS \
+	FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_467_INCLASS_NO_PURE_DECLS \
+	FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h_467_ENHANCED_CONSTRUCTORS \
 private: \
 PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
@@ -252,7 +252,7 @@ class ALowFogGeneratorActor;
 // ********** End Class ALowFogGeneratorActor ******************************************************
 
 #undef CURRENT_FILE_ID
-#define CURRENT_FILE_ID FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h
+#define CURRENT_FILE_ID FID_HostProject_Plugins_QuickWidgetTools_Source_CloudGeneratorTools_Public_CloudGeneratorActor_h
 
 // ********** Begin Enum ECloudGuideShape **********************************************************
 #define FOREACH_ENUM_ECLOUDGUIDESHAPE(op) \

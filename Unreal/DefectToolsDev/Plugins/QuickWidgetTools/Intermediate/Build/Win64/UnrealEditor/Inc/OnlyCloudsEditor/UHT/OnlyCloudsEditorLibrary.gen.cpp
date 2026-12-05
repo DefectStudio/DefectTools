@@ -36,13 +36,9 @@ struct UHT_STATICS
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "BlueprintType", "true" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Result of one explicitly invoked OnlyClouds editor action. */" },
-#endif
 		{ "ModuleRelativePath", "Public/OnlyCloudsEditorLibrary.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Result of one explicitly invoked OnlyClouds editor action." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_bSuccess_MetaData[] = {
 		{ "Category", "OnlyClouds" },
@@ -50,13 +46,9 @@ struct UHT_STATICS
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_bCreated_MetaData[] = {
 		{ "Category", "OnlyClouds" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** False when an existing world-cloud actor was selected without spawning another. */" },
-#endif
 		{ "ModuleRelativePath", "Public/OnlyCloudsEditorLibrary.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "False when an existing world-cloud actor was selected without spawning another." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_Message_MetaData[] = {
 		{ "Category", "OnlyClouds" },
@@ -64,13 +56,9 @@ struct UHT_STATICS
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_Actors_MetaData[] = {
 		{ "Category", "OnlyClouds" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** New actors, or the existing cloud controller selected by a repeated Add action. */" },
-#endif
 		{ "ModuleRelativePath", "Public/OnlyCloudsEditorLibrary.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "New actors, or the existing cloud controller selected by a repeated Add action." },
-#endif
 	};
 #endif // WITH_METADATA
 
@@ -159,14 +147,10 @@ struct UHT_STATICS
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "Category", "OnlyClouds|Editor" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Copies the six saved rig actor templates into the active level in one undoable transaction. */" },
-#endif
 		{ "DisplayName", "Add Basic Light Rigg" },
 		{ "ModuleRelativePath", "Public/OnlyCloudsEditorLibrary.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Copies the six saved rig actor templates into the active level in one undoable transaction." },
-#endif
 	};
 #endif // WITH_METADATA
 
@@ -178,7 +162,7 @@ struct UHT_STATICS
 };
 
 // ********** Begin Function AddBasicLightRigg Property Definitions ********************************
-const UECodeGen_Private::FStructPropertyParams UHT_STATICS::NewProp_ReturnValue = { "ReturnValue", nullptr, (EPropertyFlags)0x0010000000000580, UECodeGen_Private::EPropertyGenFlags::Struct, nullptr, nullptr, 1, STRUCT_OFFSET(OnlyCloudsEditorLibrary_eventAddBasicLightRigg_Parms, ReturnValue), Z_Construct_UScriptStruct_FOnlyCloudsEditorActionResult, METADATA_PARAMS(0, nullptr) }; // 22bc727b88e99ce65662a1a70067252769bcf044
+const UECodeGen_Private::FStructPropertyParams UHT_STATICS::NewProp_ReturnValue = { "ReturnValue", nullptr, (EPropertyFlags)0x0010000000000580, UECodeGen_Private::EPropertyGenFlags::Struct, nullptr, nullptr, 1, STRUCT_OFFSET(OnlyCloudsEditorLibrary_eventAddBasicLightRigg_Parms, ReturnValue), Z_Construct_UScriptStruct_FOnlyCloudsEditorActionResult, METADATA_PARAMS(0, nullptr) }; // 191130fa04dd24e65269442c820aded00b0f9f17
 const UECodeGen_Private::FPropertyParamsBase* const UHT_STATICS::PropPointers[] = {
 	(const UECodeGen_Private::FPropertyParamsBase*)&UHT_STATICS::NewProp_ReturnValue,
 };
@@ -219,14 +203,10 @@ struct UHT_STATICS
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "Category", "OnlyClouds|Editor" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Adds the placed-cloud Blueprint at the origin with the saved Cumulus recipe and its guide actors. */" },
-#endif
 		{ "DisplayName", "Add Cloud Preset" },
 		{ "ModuleRelativePath", "Public/OnlyCloudsEditorLibrary.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Adds the placed-cloud Blueprint at the origin with the saved Cumulus recipe and its guide actors." },
-#endif
 	};
 #endif // WITH_METADATA
 
@@ -238,7 +218,7 @@ struct UHT_STATICS
 };
 
 // ********** Begin Function AddCloudPreset Property Definitions ***********************************
-const UECodeGen_Private::FStructPropertyParams UHT_STATICS::NewProp_ReturnValue = { "ReturnValue", nullptr, (EPropertyFlags)0x0010000000000580, UECodeGen_Private::EPropertyGenFlags::Struct, nullptr, nullptr, 1, STRUCT_OFFSET(OnlyCloudsEditorLibrary_eventAddCloudPreset_Parms, ReturnValue), Z_Construct_UScriptStruct_FOnlyCloudsEditorActionResult, METADATA_PARAMS(0, nullptr) }; // 22bc727b88e99ce65662a1a70067252769bcf044
+const UECodeGen_Private::FStructPropertyParams UHT_STATICS::NewProp_ReturnValue = { "ReturnValue", nullptr, (EPropertyFlags)0x0010000000000580, UECodeGen_Private::EPropertyGenFlags::Struct, nullptr, nullptr, 1, STRUCT_OFFSET(OnlyCloudsEditorLibrary_eventAddCloudPreset_Parms, ReturnValue), Z_Construct_UScriptStruct_FOnlyCloudsEditorActionResult, METADATA_PARAMS(0, nullptr) }; // 191130fa04dd24e65269442c820aded00b0f9f17
 const UECodeGen_Private::FPropertyParamsBase* const UHT_STATICS::PropPointers[] = {
 	(const UECodeGen_Private::FPropertyParamsBase*)&UHT_STATICS::NewProp_ReturnValue,
 };
@@ -279,14 +259,10 @@ struct UHT_STATICS
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "Category", "OnlyClouds|Editor" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Adds the plugin world-cloud tool at the origin, unless another visible world-cloud renderer exists. */" },
-#endif
 		{ "DisplayName", "Add Layered World Clouds" },
 		{ "ModuleRelativePath", "Public/OnlyCloudsEditorLibrary.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Adds the plugin world-cloud tool at the origin, unless another visible world-cloud renderer exists." },
-#endif
 	};
 #endif // WITH_METADATA
 
@@ -298,7 +274,7 @@ struct UHT_STATICS
 };
 
 // ********** Begin Function AddLayeredWorldClouds Property Definitions ****************************
-const UECodeGen_Private::FStructPropertyParams UHT_STATICS::NewProp_ReturnValue = { "ReturnValue", nullptr, (EPropertyFlags)0x0010000000000580, UECodeGen_Private::EPropertyGenFlags::Struct, nullptr, nullptr, 1, STRUCT_OFFSET(OnlyCloudsEditorLibrary_eventAddLayeredWorldClouds_Parms, ReturnValue), Z_Construct_UScriptStruct_FOnlyCloudsEditorActionResult, METADATA_PARAMS(0, nullptr) }; // 22bc727b88e99ce65662a1a70067252769bcf044
+const UECodeGen_Private::FStructPropertyParams UHT_STATICS::NewProp_ReturnValue = { "ReturnValue", nullptr, (EPropertyFlags)0x0010000000000580, UECodeGen_Private::EPropertyGenFlags::Struct, nullptr, nullptr, 1, STRUCT_OFFSET(OnlyCloudsEditorLibrary_eventAddLayeredWorldClouds_Parms, ReturnValue), Z_Construct_UScriptStruct_FOnlyCloudsEditorActionResult, METADATA_PARAMS(0, nullptr) }; // 191130fa04dd24e65269442c820aded00b0f9f17
 const UECodeGen_Private::FPropertyParamsBase* const UHT_STATICS::PropPointers[] = {
 	(const UECodeGen_Private::FPropertyParamsBase*)&UHT_STATICS::NewProp_ReturnValue,
 };
@@ -339,14 +315,10 @@ struct UHT_STATICS
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "Category", "OnlyClouds|Editor" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Adds the placed low-fog Blueprint with its saved cemetery recipe and editable volume guide. */" },
-#endif
 		{ "DisplayName", "Add Low Fog Preset" },
 		{ "ModuleRelativePath", "Public/OnlyCloudsEditorLibrary.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Adds the placed low-fog Blueprint with its saved cemetery recipe and editable volume guide." },
-#endif
 	};
 #endif // WITH_METADATA
 
@@ -358,7 +330,7 @@ struct UHT_STATICS
 };
 
 // ********** Begin Function AddLowFogPreset Property Definitions **********************************
-const UECodeGen_Private::FStructPropertyParams UHT_STATICS::NewProp_ReturnValue = { "ReturnValue", nullptr, (EPropertyFlags)0x0010000000000580, UECodeGen_Private::EPropertyGenFlags::Struct, nullptr, nullptr, 1, STRUCT_OFFSET(OnlyCloudsEditorLibrary_eventAddLowFogPreset_Parms, ReturnValue), Z_Construct_UScriptStruct_FOnlyCloudsEditorActionResult, METADATA_PARAMS(0, nullptr) }; // 22bc727b88e99ce65662a1a70067252769bcf044
+const UECodeGen_Private::FStructPropertyParams UHT_STATICS::NewProp_ReturnValue = { "ReturnValue", nullptr, (EPropertyFlags)0x0010000000000580, UECodeGen_Private::EPropertyGenFlags::Struct, nullptr, nullptr, 1, STRUCT_OFFSET(OnlyCloudsEditorLibrary_eventAddLowFogPreset_Parms, ReturnValue), Z_Construct_UScriptStruct_FOnlyCloudsEditorActionResult, METADATA_PARAMS(0, nullptr) }; // 191130fa04dd24e65269442c820aded00b0f9f17
 const UECodeGen_Private::FPropertyParamsBase* const UHT_STATICS::PropPointers[] = {
 	(const UECodeGen_Private::FPropertyParamsBase*)&UHT_STATICS::NewProp_ReturnValue,
 };
@@ -399,13 +371,9 @@ struct UHT_STATICS
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "Category", "OnlyClouds|Validation" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Read-only JSON description of the internal action menu and Quick Widget Tools entry point. */" },
-#endif
 		{ "ModuleRelativePath", "Public/OnlyCloudsEditorLibrary.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Read-only JSON description of the internal action menu and Quick Widget Tools entry point." },
-#endif
 	};
 #endif // WITH_METADATA
 
@@ -459,13 +427,9 @@ struct UHT_STATICS
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "Category", "OnlyClouds|Validation" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Dispatches the registered internal action delegate, retained for validation and scripting. */" },
-#endif
 		{ "ModuleRelativePath", "Public/OnlyCloudsEditorLibrary.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Dispatches the registered internal action delegate, retained for validation and scripting." },
-#endif
 	};
 #endif // WITH_METADATA
 
@@ -479,7 +443,7 @@ struct UHT_STATICS
 
 // ********** Begin Function ExecuteRegisteredMenuAction Property Definitions **********************
 const UECodeGen_Private::FNamePropertyParams UHT_STATICS::NewProp_EntryName = { "EntryName", nullptr, (EPropertyFlags)0x0010000000000080, UECodeGen_Private::EPropertyGenFlags::Name, nullptr, nullptr, 1, STRUCT_OFFSET(OnlyCloudsEditorLibrary_eventExecuteRegisteredMenuAction_Parms, EntryName), METADATA_PARAMS(0, nullptr) };
-const UECodeGen_Private::FStructPropertyParams UHT_STATICS::NewProp_ReturnValue = { "ReturnValue", nullptr, (EPropertyFlags)0x0010000000000580, UECodeGen_Private::EPropertyGenFlags::Struct, nullptr, nullptr, 1, STRUCT_OFFSET(OnlyCloudsEditorLibrary_eventExecuteRegisteredMenuAction_Parms, ReturnValue), Z_Construct_UScriptStruct_FOnlyCloudsEditorActionResult, METADATA_PARAMS(0, nullptr) }; // 22bc727b88e99ce65662a1a70067252769bcf044
+const UECodeGen_Private::FStructPropertyParams UHT_STATICS::NewProp_ReturnValue = { "ReturnValue", nullptr, (EPropertyFlags)0x0010000000000580, UECodeGen_Private::EPropertyGenFlags::Struct, nullptr, nullptr, 1, STRUCT_OFFSET(OnlyCloudsEditorLibrary_eventExecuteRegisteredMenuAction_Parms, ReturnValue), Z_Construct_UScriptStruct_FOnlyCloudsEditorActionResult, METADATA_PARAMS(0, nullptr) }; // 191130fa04dd24e65269442c820aded00b0f9f17
 const UECodeGen_Private::FPropertyParamsBase* const UHT_STATICS::PropPointers[] = {
 	(const UECodeGen_Private::FPropertyParamsBase*)&UHT_STATICS::NewProp_EntryName,
 	(const UECodeGen_Private::FPropertyParamsBase*)&UHT_STATICS::NewProp_ReturnValue,
@@ -579,14 +543,10 @@ struct UHT_STATICS
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "Category", "OnlyClouds|Editor" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Shows the same notification and log message used by the original OnlyClouds menu. */" },
-#endif
 		{ "DisplayName", "Report OnlyClouds Action Result" },
 		{ "ModuleRelativePath", "Public/OnlyCloudsEditorLibrary.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Shows the same notification and log message used by the original OnlyClouds menu." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_Result_MetaData[] = {
 		{ "NativeConst", "" },
@@ -601,7 +561,7 @@ struct UHT_STATICS
 };
 
 // ********** Begin Function ReportActionResult Property Definitions *******************************
-const UECodeGen_Private::FStructPropertyParams UHT_STATICS::NewProp_Result = { "Result", nullptr, (EPropertyFlags)0x0010000008000182, UECodeGen_Private::EPropertyGenFlags::Struct, nullptr, nullptr, 1, STRUCT_OFFSET(OnlyCloudsEditorLibrary_eventReportActionResult_Parms, Result), Z_Construct_UScriptStruct_FOnlyCloudsEditorActionResult, METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_Result_MetaData), NewProp_Result_MetaData) }; // 22bc727b88e99ce65662a1a70067252769bcf044
+const UECodeGen_Private::FStructPropertyParams UHT_STATICS::NewProp_Result = { "Result", nullptr, (EPropertyFlags)0x0010000008000182, UECodeGen_Private::EPropertyGenFlags::Struct, nullptr, nullptr, 1, STRUCT_OFFSET(OnlyCloudsEditorLibrary_eventReportActionResult_Parms, Result), Z_Construct_UScriptStruct_FOnlyCloudsEditorActionResult, METADATA_PARAMS(UE_ARRAY_COUNT(NewProp_Result_MetaData), NewProp_Result_MetaData) }; // 191130fa04dd24e65269442c820aded00b0f9f17
 const UECodeGen_Private::FPropertyParamsBase* const UHT_STATICS::PropPointers[] = {
 	(const UECodeGen_Private::FPropertyParamsBase*)&UHT_STATICS::NewProp_Result,
 };
@@ -643,13 +603,9 @@ struct UHT_STATICS
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "Category", "OnlyClouds|Validation" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Editor transaction hooks for isolated plugin validation. */" },
-#endif
 		{ "ModuleRelativePath", "Public/OnlyCloudsEditorLibrary.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Editor transaction hooks for isolated plugin validation." },
-#endif
 	};
 #endif // WITH_METADATA
 
@@ -701,14 +657,10 @@ struct UHT_STATICS
 {
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Editor-only actions used by Quick Widget Tools and automated validation. No action runs on startup. */" },
-#endif
 		{ "IncludePath", "OnlyCloudsEditorLibrary.h" },
 		{ "ModuleRelativePath", "Public/OnlyCloudsEditorLibrary.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Editor-only actions used by Quick Widget Tools and automated validation. No action runs on startup." },
-#endif
 	};
 #endif // WITH_METADATA
 
@@ -727,15 +679,15 @@ struct UHT_STATICS
 	};
 	static FTypeConstructFunc* DependentSingletons[];
 	static constexpr FClassFunctionLinkInfo FuncInfo[] = {
-		{ &Z_Construct_UFunction_UOnlyCloudsEditorLibrary_AddBasicLightRigg, "AddBasicLightRigg" }, // 017f94ab66ac3cc73e704eca8ea6c9631fb12a15
-		{ &Z_Construct_UFunction_UOnlyCloudsEditorLibrary_AddCloudPreset, "AddCloudPreset" }, // d8a68a4cdcc3899aeafc425b9330a5cfa75e1227
-		{ &Z_Construct_UFunction_UOnlyCloudsEditorLibrary_AddLayeredWorldClouds, "AddLayeredWorldClouds" }, // 98a1713818fd8997621e294e8068de5544deaffc
-		{ &Z_Construct_UFunction_UOnlyCloudsEditorLibrary_AddLowFogPreset, "AddLowFogPreset" }, // 7abb60008e9a642c689df597064d889ca78a9d04
-		{ &Z_Construct_UFunction_UOnlyCloudsEditorLibrary_DescribeRegisteredMenu, "DescribeRegisteredMenu" }, // 8d2cac367c0ed1c2e2ecef09f9a653bbdf972baa
-		{ &Z_Construct_UFunction_UOnlyCloudsEditorLibrary_ExecuteRegisteredMenuAction, "ExecuteRegisteredMenuAction" }, // b8c36d0243ed3cac2ef886d21ef83c3443dba2f0
+		{ &Z_Construct_UFunction_UOnlyCloudsEditorLibrary_AddBasicLightRigg, "AddBasicLightRigg" }, // 9851459fd6a89c706a513b1dc112d029b1121ec9
+		{ &Z_Construct_UFunction_UOnlyCloudsEditorLibrary_AddCloudPreset, "AddCloudPreset" }, // b4d81e93c464d5ae412cef17d0c43c748514de1c
+		{ &Z_Construct_UFunction_UOnlyCloudsEditorLibrary_AddLayeredWorldClouds, "AddLayeredWorldClouds" }, // 825ab7f16635539ec08d1ae0c8738af7629bc4a3
+		{ &Z_Construct_UFunction_UOnlyCloudsEditorLibrary_AddLowFogPreset, "AddLowFogPreset" }, // 1c9c763b33b8630db8cfd8085fdc16fdab1abbe0
+		{ &Z_Construct_UFunction_UOnlyCloudsEditorLibrary_DescribeRegisteredMenu, "DescribeRegisteredMenu" }, // 71dea94648e8fed34e38be48101e980911f1476f
+		{ &Z_Construct_UFunction_UOnlyCloudsEditorLibrary_ExecuteRegisteredMenuAction, "ExecuteRegisteredMenuAction" }, // d1b2f32239f3bd9cc31b74d7d6a5aa7b12e59060
 		{ &Z_Construct_UFunction_UOnlyCloudsEditorLibrary_RedoLastEditorTransaction, "RedoLastEditorTransaction" }, // 8c22c641dfa76159f364d5a242621250cb679753
-		{ &Z_Construct_UFunction_UOnlyCloudsEditorLibrary_ReportActionResult, "ReportActionResult" }, // c0c92ff335d74b6c894725f13970f07e19710a6f
-		{ &Z_Construct_UFunction_UOnlyCloudsEditorLibrary_UndoLastEditorTransaction, "UndoLastEditorTransaction" }, // 409a5b74cdc7b9c30a3b55552790631257988161
+		{ &Z_Construct_UFunction_UOnlyCloudsEditorLibrary_ReportActionResult, "ReportActionResult" }, // 29747b418201a55a19425f0fc4cdd72ff0aec0fb
+		{ &Z_Construct_UFunction_UOnlyCloudsEditorLibrary_UndoLastEditorTransaction, "UndoLastEditorTransaction" }, // 39ae0458f7ed803af49bd2aed84f3e4e735a6fa2
 	};
 	static_assert(UE_ARRAY_COUNT(FuncInfo) < 2048);
 	static constexpr FCppClassTypeInfoStatic StaticCppClassTypeInfo = {
@@ -811,17 +763,17 @@ UOnlyCloudsEditorLibrary::~UOnlyCloudsEditorLibrary() {}
 #ifdef UHT_STATICS
 #error UHT_STATICS already defined
 #endif
-#define UHT_STATICS Z_CompiledInDeferFile_FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_OnlyCloudsEditor_Public_OnlyCloudsEditorLibrary_h__Script_OnlyCloudsEditor_Statics
+#define UHT_STATICS Z_CompiledInDeferFile_FID_HostProject_Plugins_QuickWidgetTools_Source_OnlyCloudsEditor_Public_OnlyCloudsEditorLibrary_h__Script_OnlyCloudsEditor_Statics
 struct UHT_STATICS
 {
 	static constexpr FStructRegisterCompiledInInfo ScriptStructInfo[] = {
-		{ Z_Construct_UScriptStruct_FOnlyCloudsEditorActionResult, Z_Construct_UScriptStruct_FOnlyCloudsEditorActionResult_Statics::NewStructOps, TEXT("OnlyCloudsEditorActionResult"),&Z_Registration_Info_UScriptStruct_FOnlyCloudsEditorActionResult, CONSTRUCT_RELOAD_VERSION_INFO(FStructReloadVersionInfo, sizeof(FOnlyCloudsEditorActionResult), 582775419U) },
+		{ Z_Construct_UScriptStruct_FOnlyCloudsEditorActionResult, Z_Construct_UScriptStruct_FOnlyCloudsEditorActionResult_Statics::NewStructOps, TEXT("OnlyCloudsEditorActionResult"),&Z_Registration_Info_UScriptStruct_FOnlyCloudsEditorActionResult, CONSTRUCT_RELOAD_VERSION_INFO(FStructReloadVersionInfo, sizeof(FOnlyCloudsEditorActionResult), 420557050U) },
 	};
 	static constexpr FClassRegisterCompiledInInfo ClassInfo[] = {
-		{ Z_Construct_UClass_UOnlyCloudsEditorLibrary, TEXT("UOnlyCloudsEditorLibrary"), &Z_Registration_Info_UClass_UOnlyCloudsEditorLibrary, CONSTRUCT_RELOAD_VERSION_INFO(FClassReloadVersionInfo, sizeof(UOnlyCloudsEditorLibrary), 2943191906U) },
+		{ Z_Construct_UClass_UOnlyCloudsEditorLibrary, TEXT("UOnlyCloudsEditorLibrary"), &Z_Registration_Info_UClass_UOnlyCloudsEditorLibrary, CONSTRUCT_RELOAD_VERSION_INFO(FClassReloadVersionInfo, sizeof(UOnlyCloudsEditorLibrary), 1589810903U) },
 	};
 }; // UHT_STATICS 
-static FRegisterCompiledInInfo Z_CompiledInDeferFile_FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_OnlyCloudsEditor_Public_OnlyCloudsEditorLibrary_h__Script_OnlyCloudsEditor_529081bd17730e4cb12e0e69023d15c92da969d1{
+static FRegisterCompiledInInfo Z_CompiledInDeferFile_FID_HostProject_Plugins_QuickWidgetTools_Source_OnlyCloudsEditor_Public_OnlyCloudsEditorLibrary_h__Script_OnlyCloudsEditor_47f7844cc71038f05423aa9b0db2c3feb794e3c5{
 	TEXT("/Script/OnlyCloudsEditor"),
 	UHT_STATICS::ClassInfo, UE_ARRAY_COUNT(UHT_STATICS::ClassInfo),
 	UHT_STATICS::ScriptStructInfo, UE_ARRAY_COUNT(UHT_STATICS::ScriptStructInfo),

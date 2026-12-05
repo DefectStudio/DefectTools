@@ -6,14 +6,14 @@ Designed to be called from an Editor Utility Widget via:
     import initialize_show
     import importlib
     importlib.reload(initialize_show)
-    initialize_show.run()
+    initialize_show.run(show_name)
 
 What it does:
-- Uses the current Unreal project's .uproject filename or an explicit manual name
-- Saves the name and show-folder pointer in the project's per-user settings
-- Creates or repairs starter Unreal content folders and placeholder Blueprints
-- Tracks automatic name and folder completion separately, with manual overrides
-- Never creates external show folders, subdirectories, or manifests during initialization
+- Accepts a show name string from Blueprint
+- Writes show_name to Saved/Config/WindowsEditor/QuickWidgetToolsSettings.ini
+- If the show already exists, stops there and does not touch Unreal folders/assets or file-server folders
+- If the show does not exist, creates the starter Unreal show folder tree and placeholder Blueprints
+- If the show does not exist and ShowFileServerPath is saved, creates missing starter file-server folders
 - Never recursively saves the whole show directory
 - Safe to re-run
 - Logs all actions
@@ -22,7 +22,6 @@ What it does:
 import json
 import os
 import re
-import tempfile
 import traceback
 
 import unreal
@@ -39,10 +38,6 @@ ROOT_PLACEHOLDER_ASSET_NAME = "_showholder"
 SETTINGS_FILE_NAME = "QuickWidgetToolsSettings.ini"
 SETTINGS_SECTION = "/Script/QuickWidgetTools.RenderToolSettings"
 SHOW_NAME_SETTINGS_KEY = "show_name"
-AUTO_INITIALIZED_SHOW_NAME_KEY = "AutoInitializedShowName"
-AUTO_INITIALIZED_SHOW_FOLDER_KEY = "AutoInitializedShowFolder"
-AUTO_INITIALIZED_SHOW_FOLDER_NAME_KEY = "AutoInitializedShowFolderName"
-SHOW_FOLDER_SOURCE_KEY = "ShowFolderSource"
 SHOW_FILE_SERVER_PATH_KEY = "ShowFileServerPath"
 
 SHOW_MANIFEST_FILE_NAME = "_show_manifest.json"
@@ -65,8 +60,8 @@ FOLDER_TREE = {
     "Audio": [],
 }
 
-# Legacy filesystem layout helpers below are not part of project initialization.
-# The external show structure is owned by another system.
+# File-server folders intentionally stay simple at show init time.
+# Per-shot folders are handled by create_shot_file_server_folders.py.
 FILE_SERVER_TOP_LEVEL_FOLDERS = (
     "assets",
     "sequences",
@@ -94,18 +89,6 @@ def log_error(message):
 # -----------------------------------------------------------------------------
 # Name utilities
 # -----------------------------------------------------------------------------
-
-def get_project_show_name():
-    """Use the open .uproject's filename, preserving its original casing."""
-    project_file = unreal.Paths.get_project_file_path()
-    if not project_file:
-        raise RuntimeError("Cannot determine the current Unreal project file.")
-
-    project_name = os.path.splitext(os.path.basename(project_file))[0].strip()
-    if not project_name:
-        raise RuntimeError("The current Unreal project file has no project name.")
-    return project_name
-
 
 def to_lower_safe_name(raw_text):
     parts = re.findall(r"[A-Za-z0-9]+", raw_text or "")
@@ -270,26 +253,12 @@ def read_text_file(path):
 
 
 def write_text_file(path, text):
-    settings_dir = os.path.dirname(path) or "."
-    os.makedirs(settings_dir, exist_ok=True)
-    file_descriptor, temporary_path = tempfile.mkstemp(
-        prefix=f".{os.path.basename(path)}.", suffix=".tmp", dir=settings_dir
-    )
-    try:
-        with os.fdopen(file_descriptor, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(text)
-        os.replace(temporary_path, path)
-    finally:
-        if os.path.exists(temporary_path):
-            os.remove(temporary_path)
+    settings_dir = os.path.dirname(path)
+    if settings_dir:
+        os.makedirs(settings_dir, exist_ok=True)
 
-
-def restore_settings_after_failure(settings_path, before_text):
-    try:
-        if read_text_file(settings_path) != before_text:
-            write_text_file(settings_path, before_text)
-    except Exception as exc:
-        log_error(f"Could not restore initialization settings after failure: {exc}")
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
 
 
 def find_section_bounds(lines, section_name):
@@ -361,7 +330,7 @@ def upsert_section_key(existing_text, section_name, key, value):
     return "\n".join(lines) + "\n"
 
 
-def write_show_name_setting(requested_show_name, auto_initialized=False):
+def write_show_name_setting(requested_show_name):
     """
     Writes:
         [/Script/QuickWidgetTools.RenderToolSettings]
@@ -377,13 +346,6 @@ def write_show_name_setting(requested_show_name, auto_initialized=False):
         key=SHOW_NAME_SETTINGS_KEY,
         value=show_name_value,
     )
-    marker_value = show_name_value if auto_initialized else ""
-    updated_text = upsert_section_key(
-        existing_text=updated_text,
-        section_name=SETTINGS_SECTION,
-        key=AUTO_INITIALIZED_SHOW_NAME_KEY,
-        value=marker_value,
-    )
 
     if updated_text != before_text:
         write_text_file(settings_path, updated_text)
@@ -398,120 +360,8 @@ def write_show_name_setting(requested_show_name, auto_initialized=False):
             f"Post-write verification failed. Expected {SHOW_NAME_SETTINGS_KEY}='{show_name_value}' "
             f"but found '{verified_value}'"
         )
-    verified_marker = get_section_value(verified_text, SETTINGS_SECTION, AUTO_INITIALIZED_SHOW_NAME_KEY)
-    if verified_marker != marker_value:
-        raise RuntimeError("Post-write verification failed for the automatic initialization status.")
 
     return settings_path, show_name_value
-
-
-def get_initialization_state():
-    settings_path = get_settings_file_path()
-    text = read_text_file(settings_path)
-    return {
-        "settings_path": settings_path,
-        "text": text,
-        "show_name": get_section_value(text, SETTINGS_SECTION, SHOW_NAME_SETTINGS_KEY),
-        "auto_name": get_section_value(text, SETTINGS_SECTION, AUTO_INITIALIZED_SHOW_NAME_KEY),
-        "show_folder": normalize_file_path(get_section_value(text, SETTINGS_SECTION, SHOW_FILE_SERVER_PATH_KEY)),
-        "folder_source": get_section_value(text, SETTINGS_SECTION, SHOW_FOLDER_SOURCE_KEY),
-        "auto_folder": normalize_file_path(get_section_value(text, SETTINGS_SECTION, AUTO_INITIALIZED_SHOW_FOLDER_KEY)),
-        "auto_folder_name": get_section_value(text, SETTINGS_SECTION, AUTO_INITIALIZED_SHOW_FOLDER_NAME_KEY),
-    }
-
-
-def write_show_folder_setting(show_folder, source="auto", show_name="", complete=False):
-    """Save a folder pointer and its source; never create external show data."""
-    settings_path = get_settings_file_path()
-    before_text = read_text_file(settings_path)
-    folder = normalize_file_path(show_folder)
-    values = {
-        SHOW_FILE_SERVER_PATH_KEY: folder,
-        SHOW_FOLDER_SOURCE_KEY: source,
-        AUTO_INITIALIZED_SHOW_FOLDER_KEY: folder if source == "auto" and complete else "",
-        AUTO_INITIALIZED_SHOW_FOLDER_NAME_KEY: str(show_name) if source == "auto" and complete else "",
-    }
-    updated_text = before_text
-    for key, value in values.items():
-        updated_text = upsert_section_key(updated_text, SETTINGS_SECTION, key, value)
-    try:
-        if updated_text != before_text:
-            write_text_file(settings_path, updated_text)
-        verified_text = read_text_file(settings_path)
-        for key, value in values.items():
-            if get_section_value(verified_text, SETTINGS_SECTION, key) != value:
-                raise RuntimeError(f"Show-folder settings verification failed for {key}.")
-    except Exception:
-        restore_settings_after_failure(settings_path, before_text)
-        raise
-    return folder
-
-
-def needs_automatic_show_folder(state, automatic_name=False):
-    if state["folder_source"] == "manual" and state["show_folder"]:
-        return False
-    return (
-        state["folder_source"] == "auto"
-        or not state["show_folder"]
-        or automatic_name
-        or bool(state["show_name"] and state["auto_name"] == state["show_name"])
-    )
-
-
-def automatic_show_folder_is_complete(state, show_name):
-    return bool(
-        state["folder_source"] == "auto"
-        and state["show_folder"]
-        and state["auto_folder"]
-        and os.path.normcase(state["show_folder"]) == os.path.normcase(state["auto_folder"])
-        and state["auto_folder_name"] == show_name
-    )
-
-
-def resolve_automatic_show_folder(show_name):
-    import dropbox_show_folder
-
-    return normalize_file_path(dropbox_show_folder.resolve_show_folder(show_name))
-
-
-def clear_initialization_state_for_test():
-    """Clear initialization names, folder pointers and status; retain all content."""
-    settings_path = get_settings_file_path()
-    try:
-        with open(settings_path, "r", encoding="utf-8", newline="") as handle:
-            before_text = handle.read()
-    except FileNotFoundError:
-        return settings_path
-
-    keys = (
-        SHOW_NAME_SETTINGS_KEY, AUTO_INITIALIZED_SHOW_NAME_KEY, SHOW_FILE_SERVER_PATH_KEY,
-        AUTO_INITIALIZED_SHOW_FOLDER_KEY, AUTO_INITIALIZED_SHOW_FOLDER_NAME_KEY, SHOW_FOLDER_SOURCE_KEY,
-    )
-    in_settings_section = False
-    updated_lines = []
-    for line in before_text.splitlines(keepends=True):
-        stripped = line.strip()
-        if stripped.startswith("[") and stripped.endswith("]"):
-            in_settings_section = stripped == f"[{SETTINGS_SECTION}]"
-        elif in_settings_section and "=" in line:
-            key, _value = line.split("=", 1)
-            if key.strip() in keys:
-                newline = line[len(line.rstrip("\r\n")):]
-                line = f"{key}={newline}"
-        updated_lines.append(line)
-    updated_text = "".join(updated_lines)
-
-    try:
-        if updated_text != before_text:
-            write_text_file(settings_path, updated_text)
-        verified_text = read_text_file(settings_path)
-        for key in keys:
-            if get_section_value(verified_text, SETTINGS_SECTION, key):
-                raise RuntimeError(f"Initialization reset verification failed for {key}.")
-    except Exception:
-        restore_settings_after_failure(settings_path, before_text)
-        raise
-    return settings_path
 
 
 def get_saved_show_file_server_path():
@@ -719,20 +569,6 @@ def create_file_server_structure(requested_show_name):
 # Scan / preview helpers
 # -----------------------------------------------------------------------------
 
-def file_server_pointer_summary():
-    """Describe the configured pointer without creating folders or manifests."""
-    show_folder = get_saved_show_file_server_path()
-    return {
-        "file_server_enabled": bool(show_folder),
-        "show_file_server_path": show_folder,
-        "file_server_structure_created": False,
-        "created_file_server_folders": 0,
-        "existing_file_server_folders": 0,
-        "created_file_server_files": 0,
-        "existing_file_server_files": 0,
-    }
-
-
 def scan_missing_items(show_name):
     """
     Useful if you later want a preview mode from Blueprint.
@@ -803,7 +639,7 @@ def existing_show_summary(requested_show_name, sanitized_show_name, root_game_pa
         "settings_show_name": settings_show_name,
     }
 
-    log("Existing show structure is complete. Retaining the existing structure.")
+    log("Existing show detected. Stopping after writing settings variable.")
     log("No Unreal folders, Unreal assets, file-server folders, or file-server files were created.")
     log("Done.")
     log("Summary:")
@@ -846,9 +682,7 @@ def create_new_show_structure(requested_show_name, sanitized_show_name, root_gam
             existing_assets += 1
             log(f"Placeholder Blueprint already exists: {asset_path}")
 
-    # External show data belongs to the pipeline's show-management system.
-    # Initialization stores its pointer only, even when the target is missing.
-    file_server_summary = file_server_pointer_summary()
+    file_server_summary = create_file_server_structure(requested_show_name)
 
     # Do not call EditorAssetLibrary.save_directory(root_game_path, recursive=True).
     # That can load/build/checkout a very large number of existing project assets.
@@ -914,52 +748,24 @@ def create_show_structure(requested_show_name):
     log(f"Target game path: {root_game_path}")
     log(f"Existing show detected: {existing_show_detected}")
 
-    settings_path = get_settings_file_path()
-    settings_show_name = str(requested_show_name or "").strip()
-    before_settings_text = read_text_file(settings_path)
-    saved_show_name = get_section_value(before_settings_text, SETTINGS_SECTION, SHOW_NAME_SETTINGS_KEY)
-    initialized_same_show = (
-        existing_show_detected
-        and bool(saved_show_name)
-        and show_match_key(saved_show_name) == show_match_key(requested_show_name)
+    settings_path, settings_show_name = write_show_name_setting(requested_show_name)
+
+    if existing_show_detected:
+        return existing_show_summary(
+            requested_show_name=requested_show_name,
+            sanitized_show_name=sanitized_show_name,
+            root_game_path=root_game_path,
+            settings_path=settings_path,
+            settings_show_name=settings_show_name,
+        )
+
+    return create_new_show_structure(
+        requested_show_name=requested_show_name,
+        sanitized_show_name=sanitized_show_name,
+        root_game_path=root_game_path,
+        settings_path=settings_path,
+        settings_show_name=settings_show_name,
     )
-    if initialized_same_show:
-        for folder_path in build_all_game_paths(root_game_path.split("/")[-1]):
-            asset_path = get_placeholder_asset_path(folder_path, root_game_path)
-            if (
-                not unreal.EditorAssetLibrary.does_directory_exist(folder_path)
-                or not unreal.EditorAssetLibrary.does_asset_exist(asset_path)
-            ):
-                initialized_same_show = False
-                break
-
-    if initialized_same_show:
-        summary = existing_show_summary(
-            requested_show_name=requested_show_name,
-            sanitized_show_name=sanitized_show_name,
-            root_game_path=root_game_path,
-            settings_path=settings_path,
-            settings_show_name=settings_show_name,
-        )
-    else:
-        summary = create_new_show_structure(
-            requested_show_name=requested_show_name,
-            sanitized_show_name=sanitized_show_name,
-            root_game_path=root_game_path,
-            settings_path=settings_path,
-            settings_show_name=settings_show_name,
-        )
-
-    # A partially created root must never count as successful initialization.
-    # Commit the name only after all required creation/save operations succeed.
-    try:
-        settings_path, settings_show_name = write_show_name_setting(requested_show_name)
-    except Exception:
-        restore_settings_after_failure(settings_path, before_settings_text)
-        raise
-    summary["settings_path"] = settings_path
-    summary["settings_show_name"] = settings_show_name
-    return summary
 
 
 # -----------------------------------------------------------------------------
@@ -995,93 +801,18 @@ def delete_all_placeholder_assets(show_name):
 # Entry point for Blueprint
 # -----------------------------------------------------------------------------
 
-def run(show_name=None):
+def run(show_name):
     """
     Main entry point called from the Execute Python Script node.
     """
-    state = None
     try:
-        explicit_name = str(show_name or "").strip()
-        requested_show_name = explicit_name or get_project_show_name()
-        state = get_initialization_state()
-        automatic_folder = needs_automatic_show_folder(state, automatic_name=not explicit_name)
-        show_folder = state["show_folder"]
-        if automatic_folder and not automatic_show_folder_is_complete(state, requested_show_name):
-            # Resolve the new show's pointer before touching any Unreal content.
-            show_folder = resolve_automatic_show_folder(requested_show_name)
-            write_show_folder_setting(show_folder, show_name=requested_show_name)
+        requested_show_name = (show_name or "").strip()
+        if not requested_show_name:
+            requested_show_name = DEFAULT_SHOW_NAME
 
-        summary = create_show_structure(requested_show_name)
-        if not explicit_name:
-            write_show_name_setting(requested_show_name, auto_initialized=True)
-        if automatic_folder:
-            write_show_folder_setting(
-                show_folder, show_name=requested_show_name, complete=True
-            )
-        summary.update(file_server_pointer_summary())
-        return summary
+        return create_show_structure(requested_show_name)
+
     except Exception as exc:
-        if state is not None:
-            restore_settings_after_failure(state["settings_path"], state["text"])
         log_error(f"Failed to initialize show: {exc}")
         log_error(traceback.format_exc())
         raise
-
-
-def auto_initialize_if_needed(current_show_name=""):
-    """Initialize the name and folder pointer independently, with no external writes."""
-    state = get_initialization_state()
-    saved_show_name = state["show_name"]
-    if saved_show_name:
-        automatic_folder = needs_automatic_show_folder(state)
-        initialized_now = False
-        if automatic_folder and not automatic_show_folder_is_complete(state, saved_show_name):
-            try:
-                show_folder = resolve_automatic_show_folder(saved_show_name)
-                write_show_folder_setting(show_folder, show_name=saved_show_name, complete=True)
-                state = get_initialization_state()
-                initialized_now = True
-            except Exception:
-                restore_settings_after_failure(state["settings_path"], state["text"])
-                raise
-        folder_ready = bool(state["show_folder"]) and (
-            not automatic_folder or automatic_show_folder_is_complete(state, saved_show_name)
-        )
-        return {
-            "show_name": saved_show_name,
-            "show_folder": state["show_folder"],
-            "auto_initialized": state["auto_name"] == saved_show_name and folder_ready,
-            "folder_auto_initialized": automatic_show_folder_is_complete(state, saved_show_name),
-            "initialized_now": initialized_now,
-            "skipped": not initialized_now,
-        }
-
-    current_show_name = str(current_show_name or "").strip()
-    if current_show_name:
-        return {
-            "show_name": current_show_name,
-            "show_folder": state["show_folder"],
-            "auto_initialized": False,
-            "initialized_now": False,
-            "skipped": True,
-        }
-
-    try:
-        summary = run()
-        show_name = summary["settings_show_name"]
-        state_after = get_initialization_state()
-    except Exception:
-        # If the status could not be saved after creation, keep the prior blank
-        # state so reopening or pressing Submit can retry safely.
-        restore_settings_after_failure(state["settings_path"], state["text"])
-        raise
-
-    return {
-        "show_name": show_name,
-        "show_folder": state_after["show_folder"],
-        "auto_initialized": state_after["auto_name"] == show_name and bool(state_after["show_folder"]),
-        "folder_auto_initialized": automatic_show_folder_is_complete(state_after, show_name),
-        "initialized_now": True,
-        "skipped": False,
-        "summary": summary,
-    }

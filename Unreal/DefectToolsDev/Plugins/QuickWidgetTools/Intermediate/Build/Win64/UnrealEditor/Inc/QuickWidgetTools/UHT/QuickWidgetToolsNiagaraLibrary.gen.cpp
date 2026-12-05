@@ -38,13 +38,9 @@ struct UHT_STATICS
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "CallInEditor", "true" },
 		{ "Category", "Quick Widget Tools|Niagara" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/**\n\x09 * Clears and records Niagara Sim Caches for every Niagara component on the\n\x09 * single selected actor into the Level Sequence currently focused in Sequencer.\n\x09 */" },
-#endif
 		{ "ModuleRelativePath", "Public/QuickWidgetToolsNiagaraLibrary.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Clears and records Niagara Sim Caches for every Niagara component on the\nsingle selected actor into the Level Sequence currently focused in Sequencer." },
-#endif
 	};
 #endif // WITH_METADATA
 
@@ -100,14 +96,10 @@ struct UHT_STATICS
 {
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Editor-only helpers used by the Quick Widget Tools Niagara UI. */" },
-#endif
 		{ "IncludePath", "QuickWidgetToolsNiagaraLibrary.h" },
 		{ "ModuleRelativePath", "Public/QuickWidgetToolsNiagaraLibrary.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Editor-only helpers used by the Quick Widget Tools Niagara UI." },
-#endif
 	};
 #endif // WITH_METADATA
 
@@ -118,7 +110,7 @@ struct UHT_STATICS
 	};
 	static FTypeConstructFunc* DependentSingletons[];
 	static constexpr FClassFunctionLinkInfo FuncInfo[] = {
-		{ &Z_Construct_UFunction_UQuickWidgetToolsNiagaraLibrary_BakeSelectedNiagaraSimCacheToCurrentSequence, "BakeSelectedNiagaraSimCacheToCurrentSequence" }, // 5b30a1e369eea985ff9a5083d245a1d5dafcf6a4
+		{ &Z_Construct_UFunction_UQuickWidgetToolsNiagaraLibrary_BakeSelectedNiagaraSimCacheToCurrentSequence, "BakeSelectedNiagaraSimCacheToCurrentSequence" }, // 439aae95b36c8bf1fbb6b1d040ede97d0d934a10
 	};
 	static_assert(UE_ARRAY_COUNT(FuncInfo) < 2048);
 	static constexpr FCppClassTypeInfoStatic StaticCppClassTypeInfo = {
@@ -194,14 +186,14 @@ UQuickWidgetToolsNiagaraLibrary::~UQuickWidgetToolsNiagaraLibrary() {}
 #ifdef UHT_STATICS
 #error UHT_STATICS already defined
 #endif
-#define UHT_STATICS Z_CompiledInDeferFile_FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsNiagaraLibrary_h__Script_QuickWidgetTools_Statics
+#define UHT_STATICS Z_CompiledInDeferFile_FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsNiagaraLibrary_h__Script_QuickWidgetTools_Statics
 struct UHT_STATICS
 {
 	static constexpr FClassRegisterCompiledInInfo ClassInfo[] = {
-		{ Z_Construct_UClass_UQuickWidgetToolsNiagaraLibrary, TEXT("UQuickWidgetToolsNiagaraLibrary"), &Z_Registration_Info_UClass_UQuickWidgetToolsNiagaraLibrary, CONSTRUCT_RELOAD_VERSION_INFO(FClassReloadVersionInfo, sizeof(UQuickWidgetToolsNiagaraLibrary), 777692688U) },
+		{ Z_Construct_UClass_UQuickWidgetToolsNiagaraLibrary, TEXT("UQuickWidgetToolsNiagaraLibrary"), &Z_Registration_Info_UClass_UQuickWidgetToolsNiagaraLibrary, CONSTRUCT_RELOAD_VERSION_INFO(FClassReloadVersionInfo, sizeof(UQuickWidgetToolsNiagaraLibrary), 503898253U) },
 	};
 }; // UHT_STATICS 
-static FRegisterCompiledInInfo Z_CompiledInDeferFile_FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsNiagaraLibrary_h__Script_QuickWidgetTools_ab3511e0d29eb84d303d523f792cf2e6a5adba85{
+static FRegisterCompiledInInfo Z_CompiledInDeferFile_FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsNiagaraLibrary_h__Script_QuickWidgetTools_bd151c7940bfd1a4a162a08199df972bbf45738d{
 	TEXT("/Script/QuickWidgetTools"),
 	UHT_STATICS::ClassInfo, UE_ARRAY_COUNT(UHT_STATICS::ClassInfo),
 	nullptr, 0,

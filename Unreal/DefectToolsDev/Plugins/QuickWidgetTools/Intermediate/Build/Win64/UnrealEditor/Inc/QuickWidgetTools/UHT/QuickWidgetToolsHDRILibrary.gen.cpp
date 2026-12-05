@@ -39,13 +39,9 @@ struct UHT_STATICS
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "Category", "Quick Widget Tools|HDRI" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Creates a transient linear RGBA16F cube target. FaceSize must be a power of two from 16 to 8192. */" },
-#endif
 		{ "ModuleRelativePath", "Public/QuickWidgetToolsHDRILibrary.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Creates a transient linear RGBA16F cube target. FaceSize must be a power of two from 16 to 8192." },
-#endif
 	};
 #endif // WITH_METADATA
 
@@ -104,13 +100,9 @@ struct UHT_STATICS
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "Category", "Quick Widget Tools|HDRI" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Reads six HDR faces into a new asset at an unused long package path; the caller saves the returned asset. */" },
-#endif
 		{ "ModuleRelativePath", "Public/QuickWidgetToolsHDRILibrary.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Reads six HDR faces into a new asset at an unused long package path; the caller saves the returned asset." },
-#endif
 	};
 	static constexpr UECodeGen_Private::FMetaDataPairParam NewProp_PackagePath_MetaData[] = {
 		{ "NativeConst", "" },
@@ -170,13 +162,9 @@ struct UHT_STATICS
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "Category", "Quick Widget Tools|HDRI" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Waits for queued capture rendering before the cube is converted to a texture asset. */" },
-#endif
 		{ "ModuleRelativePath", "Public/QuickWidgetToolsHDRILibrary.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Waits for queued capture rendering before the cube is converted to a texture asset." },
-#endif
 	};
 #endif // WITH_METADATA
 
@@ -219,13 +207,9 @@ struct UHT_STATICS
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "Category", "Quick Widget Tools|HDRI" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Returns the stored source face width, independently of texture streaming or preview LODs. */" },
-#endif
 		{ "ModuleRelativePath", "Public/QuickWidgetToolsHDRILibrary.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Returns the stored source face width, independently of texture streaming or preview LODs." },
-#endif
 	};
 #endif // WITH_METADATA
 
@@ -283,13 +267,9 @@ struct UHT_STATICS
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "Category", "Quick Widget Tools|HDRI" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Returns the stored source slice count; an HDR cubemap must contain six faces. */" },
-#endif
 		{ "ModuleRelativePath", "Public/QuickWidgetToolsHDRILibrary.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Returns the stored source slice count; an HDR cubemap must contain six faces." },
-#endif
 	};
 #endif // WITH_METADATA
 
@@ -346,13 +326,9 @@ struct UHT_STATICS
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
 		{ "Category", "Quick Widget Tools|HDRI" },
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Releases the transient cube's GPU resource after the capture component has detached it. */" },
-#endif
 		{ "ModuleRelativePath", "Public/QuickWidgetToolsHDRILibrary.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Releases the transient cube's GPU resource after the capture component has detached it." },
-#endif
 	};
 #endif // WITH_METADATA
 
@@ -401,14 +377,10 @@ struct UHT_STATICS
 {
 #if WITH_METADATA
 	static constexpr UECodeGen_Private::FMetaDataPairParam Type_MetaData[] = {
-#if !UE_BUILD_SHIPPING
 		{ "Comment", "/** Editor-only HDR cubemap helpers for the Quick Widget Tools snapshot button. */" },
-#endif
 		{ "IncludePath", "QuickWidgetToolsHDRILibrary.h" },
 		{ "ModuleRelativePath", "Public/QuickWidgetToolsHDRILibrary.h" },
-#if !UE_BUILD_SHIPPING
 		{ "ToolTip", "Editor-only HDR cubemap helpers for the Quick Widget Tools snapshot button." },
-#endif
 	};
 #endif // WITH_METADATA
 
@@ -424,12 +396,12 @@ struct UHT_STATICS
 	};
 	static FTypeConstructFunc* DependentSingletons[];
 	static constexpr FClassFunctionLinkInfo FuncInfo[] = {
-		{ &Z_Construct_UFunction_UQuickWidgetToolsHDRILibrary_CreateHDRCubeRenderTarget, "CreateHDRCubeRenderTarget" }, // f672ab666f85cea79236cc90354f152a48be0f75
-		{ &Z_Construct_UFunction_UQuickWidgetToolsHDRILibrary_CreateHDRTextureCube, "CreateHDRTextureCube" }, // 69671fdf842e7ed9c7a4d36277aed0f606b724ee
-		{ &Z_Construct_UFunction_UQuickWidgetToolsHDRILibrary_FlushHDRICaptureRendering, "FlushHDRICaptureRendering" }, // 7e82d366c10e32806813a9ed9b9d241f3e1779c0
-		{ &Z_Construct_UFunction_UQuickWidgetToolsHDRILibrary_GetHDRCubeSourceSize, "GetHDRCubeSourceSize" }, // cc384784b04eec5c63968c07a1055a901d3e0f77
-		{ &Z_Construct_UFunction_UQuickWidgetToolsHDRILibrary_GetHDRCubeSourceSliceCount, "GetHDRCubeSourceSliceCount" }, // f6318ba502cac21e91d5ecc0358b2db51cfd08ae
-		{ &Z_Construct_UFunction_UQuickWidgetToolsHDRILibrary_ReleaseHDRCubeRenderTarget, "ReleaseHDRCubeRenderTarget" }, // dc93b1745cd6db183c0f17bc01d7a2b351b666ac
+		{ &Z_Construct_UFunction_UQuickWidgetToolsHDRILibrary_CreateHDRCubeRenderTarget, "CreateHDRCubeRenderTarget" }, // d6898483007438f3cfeac6bac4492b8da03ba698
+		{ &Z_Construct_UFunction_UQuickWidgetToolsHDRILibrary_CreateHDRTextureCube, "CreateHDRTextureCube" }, // 124dc7ad14dbbb40c868734cb5d12175d838280d
+		{ &Z_Construct_UFunction_UQuickWidgetToolsHDRILibrary_FlushHDRICaptureRendering, "FlushHDRICaptureRendering" }, // bd7c60668676caa2ee494e97349cbe5cf9be5976
+		{ &Z_Construct_UFunction_UQuickWidgetToolsHDRILibrary_GetHDRCubeSourceSize, "GetHDRCubeSourceSize" }, // e40c4e757c4b34e7c3af1b86e8ae0951a7e09dff
+		{ &Z_Construct_UFunction_UQuickWidgetToolsHDRILibrary_GetHDRCubeSourceSliceCount, "GetHDRCubeSourceSliceCount" }, // fef9b25589498e35495d5889530448f3f951c514
+		{ &Z_Construct_UFunction_UQuickWidgetToolsHDRILibrary_ReleaseHDRCubeRenderTarget, "ReleaseHDRCubeRenderTarget" }, // ad41fc4a6f498a728be035e93204e88a775b6d46
 	};
 	static_assert(UE_ARRAY_COUNT(FuncInfo) < 2048);
 	static constexpr FCppClassTypeInfoStatic StaticCppClassTypeInfo = {
@@ -505,14 +477,14 @@ UQuickWidgetToolsHDRILibrary::~UQuickWidgetToolsHDRILibrary() {}
 #ifdef UHT_STATICS
 #error UHT_STATICS already defined
 #endif
-#define UHT_STATICS Z_CompiledInDeferFile_FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsHDRILibrary_h__Script_QuickWidgetTools_Statics
+#define UHT_STATICS Z_CompiledInDeferFile_FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsHDRILibrary_h__Script_QuickWidgetTools_Statics
 struct UHT_STATICS
 {
 	static constexpr FClassRegisterCompiledInInfo ClassInfo[] = {
-		{ Z_Construct_UClass_UQuickWidgetToolsHDRILibrary, TEXT("UQuickWidgetToolsHDRILibrary"), &Z_Registration_Info_UClass_UQuickWidgetToolsHDRILibrary, CONSTRUCT_RELOAD_VERSION_INFO(FClassReloadVersionInfo, sizeof(UQuickWidgetToolsHDRILibrary), 3605945033U) },
+		{ Z_Construct_UClass_UQuickWidgetToolsHDRILibrary, TEXT("UQuickWidgetToolsHDRILibrary"), &Z_Registration_Info_UClass_UQuickWidgetToolsHDRILibrary, CONSTRUCT_RELOAD_VERSION_INFO(FClassReloadVersionInfo, sizeof(UQuickWidgetToolsHDRILibrary), 2540642633U) },
 	};
 }; // UHT_STATICS 
-static FRegisterCompiledInInfo Z_CompiledInDeferFile_FID_DefectToolsDev_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsHDRILibrary_h__Script_QuickWidgetTools_ab524a785cb5330d4364ca5cc70bb99152bb3b7e{
+static FRegisterCompiledInInfo Z_CompiledInDeferFile_FID_HostProject_Plugins_QuickWidgetTools_Source_QuickWidgetTools_Public_QuickWidgetToolsHDRILibrary_h__Script_QuickWidgetTools_2bc224d0f46527f1da4a33aeffe412e532144097{
 	TEXT("/Script/QuickWidgetTools"),
 	UHT_STATICS::ClassInfo, UE_ARRAY_COUNT(UHT_STATICS::ClassInfo),
 	nullptr, 0,
