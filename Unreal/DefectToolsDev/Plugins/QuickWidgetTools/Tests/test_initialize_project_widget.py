@@ -219,20 +219,6 @@ class InitializeProjectWidgetTests(unittest.TestCase):
         self.assertIn("Could not reset", self.status.text)
         self.assert_editable()
 
-    def test_construct_binds_test_button_and_replaces_previous_binding(self):
-        button = SimpleNamespace(on_clicked=Mock())
-        self.core.auto_initialize_if_needed.return_value = {
-            "show_name": "SavedName", "auto_initialized": False,
-        }
-
-        self.widget.initialize(self.name, self.status, button)
-
-        button.on_clicked.clear.assert_called_once()
-        callback = button.on_clicked.add_callable.call_args.args[0]
-        with patch.object(self.widget, "test_auto_initialize") as test_initialize:
-            callback()
-        test_initialize.assert_called_once_with(self.name, self.status, None)
-
     def test_automatic_success_populates_the_show_folder_pointer(self):
         expected = {
             "show_name": "My_Show", "show_folder": "F:/Dropbox/defect/my_show",

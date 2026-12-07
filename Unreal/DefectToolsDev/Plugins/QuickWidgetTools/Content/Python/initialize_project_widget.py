@@ -30,16 +30,9 @@ def _set_status(status_text, message="", success=False):
     )
 
 
-def initialize(name_field, status_text, test_button=None, show_folder_field=None):
+def initialize(name_field, status_text, show_folder_field=None):
     """On Construct, complete automatic name and folder setup only as needed."""
     try:
-        if test_button is not None:
-            def on_test_clicked():
-                test_auto_initialize(name_field, status_text, show_folder_field)
-
-            # This button is dedicated to this callback; Construct may repeat.
-            test_button.on_clicked.clear()
-            test_button.on_clicked.add_callable(on_test_clicked)
         result = initialize_show.auto_initialize_if_needed(str(name_field.get_text()))
         name_field.set_text(result["show_name"])
         if show_folder_field is not None:

@@ -10,9 +10,10 @@ TEST_BUTTON_NAME = "TestAutoInitializeButton"
 
 def _script(callback, output=False):
     arguments = {
-        "initialize": "name_field, status_text, test_button, show_folder_field",
+        "initialize": "name_field, status_text, show_folder_field",
         "submit": "name_field, status_text, show_folder_field",
         "save_folder": "show_folder_field, status_text",
+        "test_auto_initialize": "name_field, status_text, show_folder_field",
     }[callback]
     call = f"initialize_project_widget.{callback}({arguments})"
     statement = f"success = 'true' if {call} else ''" if callback == "save_folder" else call
@@ -30,8 +31,65 @@ def _script(callback, output=False):
 
 
 def _connect(source, target):
+    if any(pin.is_same_native_pin(target) for pin in source.list_connected_pins()):
+        return
     if not source.try_create_connection(target):
         raise RuntimeError("Could not connect Initialize Project widget controls")
+
+
+def _test_click_events(graph):
+    return [
+        node for node in graph.list_all_nodes()
+        if node.get_class().get_name() == "K2Node_ComponentBoundEvent"
+        and str(node.get_node_title()).replace(" ", "") == f"OnClicked({TEST_BUTTON_NAME})"
+    ]
+
+
+def _wire_test_click(asset, graph, name_getter, status_getter, folder_getter):
+    events = _test_click_events(graph)
+    if not events:
+        # Authoring only: -EnablePlugins=UMGToolSet enables this installed tool
+        # for the commandlet process, without changing the project's plugins.
+        tool_class = unreal.load_class(None, "/Script/UMGToolSet.UMGToolSet")
+        if tool_class is None:
+            raise RuntimeError("Run widget authoring with -EnablePlugins=UMGToolSet")
+        tool = unreal.get_default_object(tool_class)
+        if not tool.call_method(
+            "BindToEventProperty",
+            args=(asset, "OnClicked", TEST_BUTTON_NAME, unreal.Button.static_class()),
+        ):
+            raise RuntimeError("Could not create the test button's Blueprint OnClicked event")
+        events = _test_click_events(graph)
+    if len(events) != 1:
+        raise RuntimeError("Expected exactly one test-button OnClicked event")
+    event = events[0]
+    script_nodes = [
+        node for node in graph.list_all_nodes()
+        if node.get_class().get_name() == "K2Node_ExecutePythonScript"
+        and "initialize_project_widget.test_auto_initialize(" in node.find_input_pin("PythonScript").get_pin_value()
+    ]
+    if len(script_nodes) > 1:
+        raise RuntimeError("Duplicate test-button Python script nodes")
+    script = script_nodes[0] if script_nodes else graph.create_node_from_name(
+        "Python|Execution|ExecutePythonScript", unreal.Vector2D(-100, 1500), []
+    )
+    if script is None:
+        raise RuntimeError("Could not create the test button's Execute Python Script node")
+    event.set_node_pos(unreal.IntPoint(-650, 1500))
+    script.modify()
+    for old_input in script.get_editor_property("inputs"):
+        script.find_input_pin(old_input).break_pin_links()
+    script.set_editor_property("inputs", ["name_field", "status_text", "show_folder_field"])
+    if not script.find_input_pin("PythonScript").set_pin_value(_script("test_auto_initialize")):
+        raise RuntimeError("Could not set the test button's Python script")
+    execute = script.find_execute_pin()
+    then = event.find_then_pin()
+    if any(not pin.is_same_native_pin(execute) for pin in then.list_connected_pins()):
+        raise RuntimeError("The test-button OnClicked event already has another execution target")
+    _connect(then, execute)
+    _connect(name_getter.find_output_pin("ShowName"), script.find_input_pin("name_field"))
+    _connect(status_getter.find_output_pin(STATUS_NAME), script.find_input_pin("status_text"))
+    _connect(folder_getter.find_output_pin("ShowFolderTextBox"), script.find_input_pin("show_folder_field"))
 
 
 def apply():
@@ -121,16 +179,6 @@ def apply():
     if status_getter is None:
         status_getter = graph.add_get_member_variable_node(STATUS_NAME)
         status_getter.set_node_pos(unreal.IntPoint(-300, 900))
-    test_getter = next(
-        (node for node in nodes.values()
-         if node.get_class().get_name() == "K2Node_VariableGet"
-         and any(str(pin.get_pin_name()) == TEST_BUTTON_NAME for pin in node.list_output_pins())),
-        None,
-    )
-    if test_getter is None:
-        test_getter = graph.add_get_member_variable_node(TEST_BUTTON_NAME)
-        test_getter.set_node_pos(unreal.IntPoint(-300, 1100))
-
     for node_name, callback, output in (
         ("K2Node_ExecutePythonScript_3", "initialize", True),
         ("K2Node_ExecutePythonScript_0", "submit", False),
@@ -143,8 +191,6 @@ def apply():
         inputs = ["status_text", "show_folder_field"]
         if callback != "save_folder":
             inputs.insert(0, "name_field")
-        if output:
-            inputs.append("test_button")
         node.set_editor_property("inputs", inputs)
         if not node.find_input_pin("PythonScript").set_pin_value(_script(callback, output)):
             raise RuntimeError("Could not update initialization widget Python callback")
@@ -152,8 +198,16 @@ def apply():
             _connect(name_getter.find_output_pin("ShowName"), node.find_input_pin("name_field"))
         _connect(status_getter.find_output_pin(STATUS_NAME), node.find_input_pin("status_text"))
         _connect(folder_getter.find_output_pin("ShowFolderTextBox"), node.find_input_pin("show_folder_field"))
-        if output:
-            _connect(test_getter.find_output_pin(TEST_BUTTON_NAME), node.find_input_pin("test_button"))
+
+    unused_test_getters = [
+        node for node in nodes.values()
+        if node.get_class().get_name() == "K2Node_VariableGet"
+        and any(str(pin.get_pin_name()) == TEST_BUTTON_NAME for pin in node.list_output_pins())
+        and not any(pin.list_connected_pins() for pin in node.list_output_pins())
+    ]
+    if unused_test_getters:
+        graph.remove_nodes(unused_test_getters)
+    _wire_test_click(asset, graph, name_getter, status_getter, folder_getter)
 
     if not unreal.BlueprintEditorLibrary.compile_blueprint(asset):
         raise RuntimeError("Initialize Project widget failed compilation")
@@ -188,7 +242,17 @@ def verify():
         inputs = ["status_text", "show_folder_field"] + (["name_field"] if callback != "save_folder" else [])
         for pin_name in inputs:
             assert node.find_input_pin(pin_name).list_connected_pins(), "Missing control input: " + pin_name
-    assert nodes["K2Node_ExecutePythonScript_3"].find_input_pin("test_button").list_connected_pins()
+    assert "test_button" not in [str(name) for name in nodes["K2Node_ExecutePythonScript_3"].get_editor_property("inputs")]
+    events = _test_click_events(graph)
+    assert len(events) == 1, "Expected one Blueprint OnClicked event for the test button"
+    following = events[0].find_then_pin().list_connected_pins()
+    assert len(following) == 1, "The test button must execute its script exactly once"
+    script = following[0].get_owning_node()
+    assert script.get_class().get_name() == "K2Node_ExecutePythonScript"
+    assert script.find_input_pin("PythonScript").get_pin_value() == _script("test_auto_initialize")
+    for pin_name, variable_name in (("name_field", "ShowName"), ("status_text", STATUS_NAME), ("show_folder_field", "ShowFolderTextBox")):
+        links = script.find_input_pin(pin_name).list_connected_pins()
+        assert len(links) == 1 and str(links[0].get_pin_name()) == variable_name
     assert not graph.list_nodes_with_errors()
 
 
