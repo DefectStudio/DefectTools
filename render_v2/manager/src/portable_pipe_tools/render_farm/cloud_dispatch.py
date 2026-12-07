@@ -590,6 +590,18 @@ class DispatcherClient:
             body={},
         )
 
+    def remove_stale_worker(
+        self,
+        worker_id: str,
+        *,
+        expected_last_seen_at: str,
+    ) -> dict[str, Any]:
+        return self._request(
+            "DELETE",
+            f"/api/v1/workers/{quote(worker_id, safe='')}",
+            body={"expected_last_seen_at": expected_last_seen_at},
+        )
+
     def acknowledge_worker_stop(self, worker_id: str) -> dict[str, Any]:
         return self._request(
             "POST",

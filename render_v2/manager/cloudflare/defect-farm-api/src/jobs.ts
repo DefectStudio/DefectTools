@@ -25,6 +25,7 @@ const MAX_WORKER_GPUS = 32;
 const MAX_GPU_MODEL_LENGTH = 200;
 const MAX_GPU_VRAM_MIB = 1024 * 1024;
 const VRAM_PLUS_MIN_MIB = 20 * 1024;
+const WORKER_STALE_AFTER_SECONDS = 180;
 
 function requiresVramPlus(payload: JsonRecord | null): boolean {
   if (payload?.requires_vram_plus === true) {
@@ -1959,7 +1960,7 @@ export async function listWorkers(env: Env): Promise<JsonRecord[]> {
   const rows = await env.DB.prepare(
     `SELECT id, display_name, first_seen_at, last_seen_at,
             CASE
-              WHEN unixepoch(last_seen_at) < unixepoch() - 180 THEN 'offline'
+              WHEN unixepoch(last_seen_at) < unixepoch() - ${WORKER_STALE_AFTER_SECONDS} THEN 'offline'
               ELSE status
             END AS status,
             current_job_id, stop_requested, stop_requested_at,
@@ -1968,6 +1969,61 @@ export async function listWorkers(env: Env): Promise<JsonRecord[]> {
      ORDER BY last_seen_at DESC, id COLLATE NOCASE`,
   ).all<Record<string, unknown>>();
   return rows.results;
+}
+
+export async function deleteStaleWorker(
+  env: Env,
+  workerId: string,
+  data: JsonRecord,
+): Promise<JsonRecord> {
+  const expectedLastSeenAt = data.expected_last_seen_at;
+  if (typeof expectedLastSeenAt !== "string" || expectedLastSeenAt.length > 100) {
+    throw new HttpError(400, "invalid_field", "expected_last_seen_at must be the worker's last_seen_at string (at most 100 characters).");
+  }
+  // Recheck freshness and ownership in the DELETE itself: a heartbeat or claim
+  // arriving after the manager's last refresh must protect the returning worker.
+  // Only its discovery row is removed; job history and blacklists stay intact.
+  const removed = await env.DB.prepare(
+    `DELETE FROM workers
+     WHERE id = ?1 COLLATE NOCASE
+       AND last_seen_at = ?2
+       AND (status = 'offline' OR unixepoch(last_seen_at) IS NULL
+            OR unixepoch(last_seen_at) < unixepoch() - ${WORKER_STALE_AFTER_SECONDS})
+       AND NOT EXISTS (
+         SELECT 1 FROM jobs
+         WHERE worker_id = workers.id COLLATE NOCASE AND status = 'rendering'
+           AND (lease_expires_at IS NULL OR lease_expires_at > unixepoch())
+       )
+     RETURNING id`,
+  ).bind(workerId, expectedLastSeenAt).first<{ id: string }>();
+  if (removed) {
+    return { worker_id: removed.id, removed: true };
+  }
+
+  const current = await env.DB.prepare(
+    `SELECT last_seen_at,
+            (status = 'offline' OR unixepoch(last_seen_at) IS NULL
+             OR unixepoch(last_seen_at) < unixepoch() - ${WORKER_STALE_AFTER_SECONDS}) AS stale,
+            EXISTS (
+              SELECT 1 FROM jobs
+              WHERE worker_id = workers.id COLLATE NOCASE AND status = 'rendering'
+                AND (lease_expires_at IS NULL OR lease_expires_at > unixepoch())
+            ) AS active_job
+     FROM workers WHERE id = ?1 COLLATE NOCASE`,
+  ).bind(workerId).first<{ last_seen_at: string; stale: number; active_job: number }>();
+  if (!current) {
+    return { worker_id: workerId, removed: false };
+  }
+  if (current.last_seen_at !== expectedLastSeenAt) {
+    throw new HttpError(409, "worker_state_changed", "The worker checked in since the last refresh. Refresh the worker list and try again.");
+  }
+  if (!current.stale) {
+    throw new HttpError(409, "worker_not_stale", "Only stale workers can be removed from the list.");
+  }
+  if (current.active_job) {
+    throw new HttpError(409, "worker_has_active_job", "The worker still owns an active render lease. Wait for the lease to expire before removing it.");
+  }
+  throw new HttpError(409, "worker_state_changed", "The worker changed while removing it. Refresh the worker list and try again.");
 }
 
 export async function requestWorkerStop(

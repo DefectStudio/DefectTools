@@ -32,6 +32,12 @@ Configure the Dropbox root in each GUI. Exact immediate show folder names with
 a `renderFarm` child supply the project list. Register the worker's local Unreal
 project path manually; project downloads stay off by default.
 
+In the company Manager's **Workers** view, right-click a red/stale worker and
+choose **Remove Stale Worker** to clear its entry from the shared list. The
+service refuses removal if it has checked in since the last refresh or still
+owns a live render lease. Jobs, history, blacklists, and render outputs are
+preserved. A removed worker reappears automatically if it checks in again.
+
 V1 production resources and credentials are not shared with V2. Machine settings,
 local databases, virtual environments, build outputs, and downloaded projects
 were not imported. Reconfigure preferences for these new app locations.

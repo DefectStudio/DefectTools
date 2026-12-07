@@ -113,11 +113,35 @@ revision changes remain safe. No new database migration is required.
 `features.requeue_clears_blacklist: true`.
 
 Run `npm run test:job-controls` for isolated Miniflare/D1 integration tests.
-Set `DEFECT_FARM_TEST_CACHE` to a directory under `D:\AICache`; optionally set
+Set `DEFECT_FARM_TEST_CACHE` to a directory under `E:\AICache`; optionally set
 `DEFECT_FARM_TEST_RUNTIME` to a separate dependency installation directory.
 The suite bundles the current source, applies migrations to a private local
 database, and never accesses production. If the locked Windows workerd binary
 fails on startup, `MINIFLARE_WORKERD_PATH` can select a working compatible binary.
+
+## Remove stale workers
+
+Manager-only `DELETE /api/v1/workers/{worker_id}` accepts a JSON body containing
+`expected_last_seen_at`, copied exactly from that worker's `last_seen_at` in
+`GET /api/v1/workers`. This string may be empty when clearing a corrupt check-in.
+The API atomically removes only a stale discovery row: an explicit `offline`
+status, an invalid timestamp, or a check-in older than 180 seconds. A changed
+check-in returns `409 worker_state_changed`; a fresh worker returns
+`409 worker_not_stale`. A worker owning a rendering job with an unexpired or
+missing lease deadline returns `409 worker_has_active_job`, even if its check-in
+is stale. Refresh the list after any conflict.
+
+Success returns `200 { "ok": true, "worker_id": "...", "removed": true }`.
+A missing row returns the same status with `removed: false`, so retries after
+a lost response are harmless. No job, attempt, event, blacklist or output is
+changed. Existing worker claim/heartbeat check-ins automatically register the
+worker again if it returns; removal is not a ban or a worker stop request.
+There is no database migration. `GET /health` advertises
+`features.stale_worker_removal: true`.
+
+Run `npm run test:worker-removal` for isolated Miniflare/D1 integration tests.
+Use `DEFECT_FARM_TEST_CACHE` under `E:\AICache` and, if dependencies are installed
+separately, set `DEFECT_FARM_TEST_RUNTIME` to that installation directory.
 
 ## Production deployment
 
@@ -127,7 +151,7 @@ production configuration:
 
 ```powershell
 npx wrangler d1 migrations apply defect-farm-v2-production --remote --config wrangler.production.jsonc
-npx wrangler deploy --dry-run --config wrangler.production.jsonc --outdir I:\AICache\RenderWorker-Progress-20261101\api-dry-run
+npx wrangler deploy --dry-run --config wrangler.production.jsonc --outdir E:\AICache\RenderWorker-Progress-20261101\api-dry-run
 npx wrangler deploy --config wrangler.production.jsonc
 ```
 

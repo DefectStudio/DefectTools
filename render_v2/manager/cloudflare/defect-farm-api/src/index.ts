@@ -13,6 +13,7 @@ import {
   completeJob,
   controlJob,
   deleteJob,
+  deleteStaleWorker,
   failJob,
   getJob,
   heartbeatJob,
@@ -29,7 +30,7 @@ import type { JsonRecord } from "./types";
 import { createProject, listProjects, updateProject } from "./projects";
 
 const SERVICE_NAME = "defect-farm-api-v2";
-const SERVICE_VERSION = "0.8.0";
+const SERVICE_VERSION = "0.9.0";
 const API_ROOT = "/api/v1";
 
 function requestId(request: Request): string {
@@ -62,7 +63,7 @@ async function handleRequest(
         api_version: env.API_VERSION,
         environment: env.ENVIRONMENT,
         database: "connected",
-        features: { vram_plus_claims: true, job_controls: true, requeue_clears_blacklist: true },
+        features: { vram_plus_claims: true, job_controls: true, requeue_clears_blacklist: true, stale_worker_removal: true },
       },
       200,
       id,
@@ -156,6 +157,17 @@ async function handleRequest(
   if (request.method === "GET" && path === `${API_ROOT}/workers`) {
     requireRole(request, env, ["worker", "manager", "viewer"]);
     return jsonResponse({ ok: true, workers: await listWorkers(env) }, 200, id);
+  }
+
+  const workerDetail = new RegExp(`^${API_ROOT}/workers/([^/]+)$`).exec(path);
+  if (request.method === "DELETE" && workerDetail) {
+    requireRole(request, env, ["manager"]);
+    const workerId = safeIdentifier(
+      decodedPathSegment(workerDetail[1] ?? ""),
+      "worker_id",
+    );
+    const result = await deleteStaleWorker(env, workerId, await readJsonObject(request));
+    return jsonResponse({ ok: true, ...result }, 200, id);
   }
 
   const workerAction = new RegExp(

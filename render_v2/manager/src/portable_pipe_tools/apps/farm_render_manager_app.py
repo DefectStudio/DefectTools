@@ -273,6 +273,7 @@ class FarmRenderManagerApp:
         self.view_mode = JOBS_VIEW
         self.all_jobs: list[RenderJob] = []
         self.all_workers: list[WorkerRecord] = []
+        self._removed_worker_checkins: set[tuple[str, str]] = set()
         self.job_sort_column: str | None = None
         self.job_sort_descending = False
         self._jobs_by_item: dict[str, RenderJob] = {}
@@ -811,6 +812,12 @@ class FarmRenderManagerApp:
             label="STOP Worker",
             command=self._stop_selected_worker,
         )
+        self.worker_context_menu.add_separator()
+        self.worker_context_menu.add_command(
+            label="Remove Stale Worker",
+            command=self._remove_selected_stale_worker,
+        )
+        self._remove_worker_menu_index = int(self.worker_context_menu.index("end"))
 
     def _build_job_detail_list(self, parent: ttk.Frame) -> None:
         self.job_detail_tree = ttk.Treeview(
@@ -1457,7 +1464,13 @@ class FarmRenderManagerApp:
         self.details_title_var.set("Worker Details - No Worker Selected")
         self.set_worker_details(None)
         self._set_log_text("", "Waiting for selection")
-        worker_list = list(workers)
+        # An auto-refresh already in flight may still contain the deleted row.
+        # Suppress only that check-in; a returning worker must appear normally.
+        removed_checkins = self._removed_worker_checkins
+        worker_list = [
+            worker for worker in workers
+            if (worker.worker_name, worker.last_heartbeat_utc) not in removed_checkins
+        ]
         items_by_worker_key: dict[WorkerSelectionKey, str] = {}
 
         for worker in worker_list:
@@ -1824,11 +1837,60 @@ class FarmRenderManagerApp:
             else "normal"
         )
         self.worker_context_menu.entryconfigure(0, state=menu_state)
+        self.worker_context_menu.entryconfigure(
+            self._remove_worker_menu_index,
+            state="normal" if self._can_remove_stale_worker(worker) else "disabled",
+        )
         try:
             self.worker_context_menu.tk_popup(event.x_root, event.y_root)
         finally:
             self.worker_context_menu.grab_release()
         return "break"
+
+    def _can_remove_stale_worker(self, worker: WorkerRecord | None) -> bool:
+        return (
+            worker is not None
+            and worker.stale
+            and worker.raw_data.get("control_source") == "cloud"
+            and self.dispatcher_client is not None
+        )
+
+    def _remove_selected_stale_worker(self) -> None:
+        selection = self.worker_tree.selection()
+        if not selection:
+            return
+        worker = self._workers_by_item.get(selection[0])
+        if not self._can_remove_stale_worker(worker):
+            return
+        assert worker is not None
+        assert self.dispatcher_client is not None
+        try:
+            self.dispatcher_client.remove_stale_worker(
+                worker.worker_name,
+                expected_last_seen_at=worker.last_heartbeat_utc,
+            )
+        except Exception as error:
+            messagebox.showerror(
+                "Remove Stale Worker",
+                f"Could not remove {worker.worker_name}:\n{error}",
+                parent=self.root,
+            )
+            self.status_var.set(f"Could not remove {worker.worker_name}: {error}")
+            return
+
+        self._removed_worker_checkins.add(
+            (worker.worker_name, worker.last_heartbeat_utc)
+        )
+        self.all_workers = [
+            candidate for candidate in self.all_workers
+            if (candidate.worker_name, candidate.last_heartbeat_utc)
+            not in self._removed_worker_checkins
+        ]
+        self._apply_project_filter()
+        self.status_var.set(
+            f"Removed stale worker {worker.worker_name}. "
+            "It will reappear if it checks in again."
+        )
 
     def _stop_selected_worker(self) -> None:
         selection = self.worker_tree.selection()
