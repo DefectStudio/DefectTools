@@ -9,11 +9,14 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
+import webbrowser
 from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from .agent import AgentClient, DisconnectedAgent
+from .credentials import delete_connection, load_connection, save_connection
+from .portal import DEFAULT_PORTAL_URL, PortalAgent, validate_portal_url
 from .storage import InstanceLock, Message, Session, Store, default_data_dir, timestamp
 
 
@@ -84,6 +87,11 @@ class DoctorApp:
         if not self.sessions:
             store.save(self.session)
             self.sessions.append(self.session)
+        if isinstance(self.agent, PortalAgent) and self.session.messages:
+            if not self.agent.has_chat(self.session.messages[0].id):
+                self.session = Session()
+                store.save(self.session)
+                self.sessions.append(self.session)
         self.events: queue.Queue[tuple[str, object]] = queue.Queue()
         self.cancel = threading.Event()
         self.busy = False
@@ -93,7 +101,8 @@ class DoctorApp:
         self.closed = False
         self.context_menu: tk.Menu | None = None
         self.search = tk.StringVar()
-        self.status = tk.StringVar(value="All conversations stay on this computer.")
+        self.status = tk.StringVar(value="Connected to Doctor through the portal." if self.agent.connected
+                                   else "All conversations stay on this computer.")
         self.root.title("Defect Doctor")
         self.root.configure(bg=BG)
         self.root.geometry("1160x800")
@@ -163,8 +172,12 @@ class DoctorApp:
         foot = tk.Frame(sidebar, bg=PANEL)
         foot.pack(side="bottom", fill="x", padx=18, pady=18)
         tk.Frame(foot, height=1, bg=BORDER).pack(fill="x", pady=(0, 16))
+        self.connection_button = button(foot, "Disconnect portal" if self.agent.connected else "Connect to portal",
+                                        self.connection_action)
+        self.connection_button.pack(fill="x", pady=(0, 14))
         label(foot, "LOCAL HISTORY", color=GREEN, size=8, bold=True).pack(anchor="w")
-        label(foot, "Saved automatically to disk", color=MUTED, size=9).pack(anchor="w", pady=(5, 12))
+        label(foot, "Saved on this computer too" if self.agent.connected else "Saved automatically to disk",
+              color=MUTED, size=9).pack(anchor="w", pady=(5, 12))
         button(foot, "Open history folder", self.open_folder).pack(fill="x")
         self.session_panel = ScrollPanel(sidebar, bg=PANEL)
         self.session_panel.pack(fill="both", expand=True, padx=(10, 4))
@@ -371,6 +384,54 @@ class DoctorApp:
         self.submit()
         return "break"
 
+    def connection_action(self):
+        if self.busy:
+            return
+        if isinstance(self.agent, PortalAgent):
+            if not messagebox.askyesno("Disconnect Doctor", "Disconnect this app from the portal? Your saved local history will remain.", parent=self.root):
+                return
+            try:
+                delete_connection(self.store.directory)
+            except OSError as exc:
+                messagebox.showerror("Could not disconnect", str(exc), parent=self.root)
+                return
+            self.agent = DisconnectedAgent()
+            self.connection_button.configure(text="Connect to portal")
+            self.hint.configure(text="Enter to save  ·  Shift+Enter for a new line")
+            self.status.set("Disconnected. New messages stay on this computer.")
+            if self.session.messages:
+                self.new_session()
+            return
+        url = simpledialog.askstring("Connect to Doctor", "Portal address:", initialvalue=DEFAULT_PORTAL_URL, parent=self.root)
+        if url is None:
+            return
+        try:
+            url = validate_portal_url(url)
+        except ValueError as exc:
+            messagebox.showerror("Invalid portal address", str(exc), parent=self.root)
+            return
+        webbrowser.open(url + "/doctor/desktop/")
+        token = simpledialog.askstring("Desktop key", "Create a desktop key in the portal, then paste it here:",
+                                       show="*", parent=self.root)
+        if token is None:
+            return
+        try:
+            agent = PortalAgent(url, token.strip(), self.store.directory)
+        except ValueError as exc:
+            messagebox.showerror("Invalid desktop key", str(exc), parent=self.root)
+            return
+        self.connection_button.configure(text="Connecting…", state="disabled")
+        self.status.set("Checking Doctor portal access…")
+
+        def check_connection():
+            try:
+                status = agent.status()
+                self.events.put(("connection", (agent, status)))
+            except Exception as exc:
+                self.events.put(("connection_error", str(exc)))
+
+        threading.Thread(target=check_connection, daemon=True, name="defect-doctor-connect").start()
+
     def submit(self):
         if self.busy:
             self.stop_reply()
@@ -437,7 +498,25 @@ class DoctorApp:
                 kind, value = self.events.get_nowait()
             except queue.Empty:
                 break
-            if kind == "chunk" and not self.cancel.is_set():
+            if kind == "connection":
+                agent, portal_status = value
+                try:
+                    save_connection(self.store.directory, agent.portal_url, agent.token)
+                except (OSError, ValueError, RuntimeError) as exc:
+                    self.events.put(("connection_error", f"Could not save the desktop key: {exc}"))
+                    continue
+                self.agent = agent
+                self.connection_button.configure(text="Disconnect portal", state="normal")
+                self.hint.configure(text="Enter to send  ·  Shift+Enter for a new line")
+                self.status.set("Connected to Doctor through the portal." if portal_status.get("connected")
+                                else "Portal sign-in worked, but Doctor is unavailable right now.")
+                if self.session.messages:
+                    self.new_session()
+            elif kind == "connection_error":
+                self.connection_button.configure(text="Connect to portal", state="normal")
+                self.status.set("Could not connect to the Doctor portal.")
+                messagebox.showerror("Could not connect to Doctor", str(value), parent=self.root)
+            elif kind == "chunk" and not self.cancel.is_set():
                 if self.reply_message is None:
                     self.reply_message = self.session.add("assistant", "")
                 self.reply_message.content += str(value)
@@ -461,11 +540,13 @@ class DoctorApp:
                     self.status.set(f"Agent connection failed: {value}. Your conversation is saved.")
                     messagebox.showerror("Agent connection failed", f"{value}\n\nYour conversation is saved.", parent=self.root)
                 elif self.cancel.is_set():
-                    self.status.set("Reply stopped. The conversation is saved.")
+                    self.status.set("Stopped waiting. Doctor may finish in the portal." if isinstance(self.agent, PortalAgent)
+                                    else "Reply stopped. The conversation is saved.")
                 elif self.reply_message is None:
                     self.status.set("The agent returned an empty reply. Your message is saved.")
                 else:
-                    self.status.set("Conversation saved on this computer.")
+                    self.status.set("Reply saved in the portal and on this computer." if isinstance(self.agent, PortalAgent)
+                                    else "Conversation saved on this computer.")
             self.composer.focus_set()
         self.poll_timer = self.root.after(60, self._poll)
 
@@ -562,7 +643,14 @@ def main(argv: list[str] | None = None):
     try:
         store = Store(args.data_dir or default_data_dir())
         lock = InstanceLock(store.directory)
-        DoctorApp(root, store)
+        try:
+            saved_connection = load_connection(store.directory)
+        except ValueError as exc:
+            saved_connection = None
+            warning = str(exc)
+            root.after_idle(lambda: messagebox.showwarning("Portal connection needs attention", warning, parent=root))
+        agent = PortalAgent(saved_connection[0], saved_connection[1], store.directory) if saved_connection else None
+        DoctorApp(root, store, agent=agent)
         root.deiconify()
         root.mainloop()
     except (OSError, RuntimeError) as exc:
