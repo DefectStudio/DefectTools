@@ -34,6 +34,30 @@ transport until that separate migration is approved.
 
 Never commit `.dev.vars`, `.env`, or production tokens.
 
+## Next-version rerenders
+
+Manager-only `POST /api/v1/jobs/{job_id}/rerender` accepts a stable
+`request_id`, the completed source's `expected_revision`, and a new candidate
+`job` payload. The Manager scans the local Dropbox output parent and existing
+farm jobs before building the candidate. The API verifies that the saved
+render settings and output series are preserved, then atomically inserts a
+fresh queued job while reserving its version. The original completed job and
+history remain unchanged. Workers retain their existing latest-project sync.
+
+Versions belong to the project, portable output parent and versioned stem
+(such as `EVO_000_0010_beauty`); separate render stems version independently.
+Existing jobs in every state participate, including jobs submitted through
+Unreal. A collision returns `409 render_version_conflict` with
+`error.details.next_render_version`; rebuild the candidate using that version
+and the same request ID. Lost responses replay the accepted job, including
+after deletion of its source. Rerender provenance is stored in the payload as
+`rerendered_from_job_id` and `rerender_request_id`, with no schema migration.
+
+`GET /health` advertises `features.next_version_rerender: true`. Run
+`npm run test:rerender` for the isolated Miniflare integration suite. Optional
+`DEFECT_FARM_TEST_RUNTIME` selects a dependency installation outside the source
+checkout; `DEFECT_FARM_TEST_CACHE` selects its scratch directory.
+
 ## Worker GPU telemetry
 
 V2 workers can report `capabilities.gpus` on a claim as an array of

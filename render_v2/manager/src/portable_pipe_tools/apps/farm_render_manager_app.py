@@ -6,9 +6,10 @@ from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 from queue import Empty, Queue
+from threading import Thread
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from portable_pipe_tools.render_farm.auto_refresh_worker import (
     AutoRefreshResult,
@@ -63,6 +64,11 @@ from portable_pipe_tools.render_farm.queue import (
     RENDER_FAILED_FOLDER,
 )
 from portable_pipe_tools.render_farm.render_job import RenderJob
+from portable_pipe_tools.render_farm.rerender import (
+    RerenderPlan,
+    prepare_next_version_rerender,
+    submit_next_version_rerender,
+)
 from portable_pipe_tools.render_farm.render_time import format_render_time
 from portable_pipe_tools.render_farm.sort_render_jobs import (
     default_sort_descending,
@@ -282,6 +288,9 @@ class FarmRenderManagerApp:
         self._auto_refresh_after_id: str | None = None
         self._refresh_feedback_after_id: str | None = None
         self._render_time_after_id: str | None = None
+        self._rerender_after_id: str | None = None
+        self._rerender_busy = False
+        self._rerender_results: Queue[tuple[Any, Exception | None]] = Queue()
         self._closing = False
         self.auto_refresh_worker = AutoRefreshWorker(
             repository_path_provider=lambda: self.repository_path,
@@ -764,6 +773,11 @@ class FarmRenderManagerApp:
             command=self._requeue_selected_jobs,
         )
         self._requeue_job_menu_index = int(self.job_context_menu.index("end"))
+        self.job_context_menu.add_command(
+            label="Render Again as Next Version...",
+            command=self._rerender_selected_job,
+        )
+        self._rerender_job_menu_index = int(self.job_context_menu.index("end"))
         self.job_context_menu.add_separator()
         self.job_context_menu.add_command(
             label="Recover Stalled Job",
@@ -1760,6 +1774,18 @@ class FarmRenderManagerApp:
                 for job in selected_jobs
             ) else "disabled",
         )
+        self.job_context_menu.entryconfigure(
+            self._rerender_job_menu_index,
+            state="normal" if (
+                can_control
+                and len(selected_jobs) == 1
+                and selected_jobs[0].status == "complete"
+                and selected_jobs[0].job_data.get("job_type")
+                == "unreal_movie_render_graph"
+                and self.repository_path is not None
+                and not self._rerender_busy
+            ) else "disabled",
+        )
         can_recover_stalled = (
             bool(selected_jobs)
             and getattr(self, "dispatcher_client", None) is not None
@@ -2269,6 +2295,109 @@ class FarmRenderManagerApp:
         suffix = "job" if changed_count == 1 else "jobs"
         self.status_var.set(f"Cleared the black list for {changed_count} render {suffix}")
 
+    def _rerender_selected_job(self) -> None:
+        if self._rerender_busy:
+            return
+        selected = self._selected_jobs()
+        if (
+            len(selected) != 1
+            or selected[0].control_source != "cloud"
+            or selected[0].status != "complete"
+            or selected[0].job_data.get("job_type") != "unreal_movie_render_graph"
+            or self.dispatcher_client is None
+            or self.repository_path is None
+        ):
+            messagebox.showinfo(
+                "Render Again as Next Version",
+                "Select one completed Unreal render job and connect the "
+                "Manager to its Dropbox repository.",
+                parent=self.root,
+            )
+            return
+        job, dispatcher, repository = (
+            selected[0], self.dispatcher_client, self.repository_path
+        )
+        self.status_var.set(f"Checking output versions for {job.shot_name}...")
+        self._run_rerender_task(
+            lambda: prepare_next_version_rerender(job, dispatcher, repository),
+            self._confirm_rerender_plan,
+        )
+
+    def _run_rerender_task(
+        self, operation: Callable[[], Any], on_success: Callable[[Any], None]
+    ) -> None:
+        """Keep Dropbox scans and network requests off Tk's event thread."""
+        self._rerender_busy = True
+
+        def run() -> None:
+            try:
+                result = operation()
+            except Exception as error:
+                self._rerender_results.put((None, error))
+            else:
+                self._rerender_results.put((result, None))
+
+        Thread(target=run, name="FarmRenderManagerRerender", daemon=True).start()
+        self._rerender_after_id = self.root.after(
+            100, lambda: self._poll_rerender_result(on_success)
+        )
+
+    def _poll_rerender_result(self, on_success: Callable[[Any], None]) -> None:
+        self._rerender_after_id = None
+        if self._closing:
+            return
+        try:
+            result, error = self._rerender_results.get_nowait()
+        except Empty:
+            self._rerender_after_id = self.root.after(
+                100, lambda: self._poll_rerender_result(on_success)
+            )
+            return
+        if error is not None:
+            self._rerender_busy = False
+            self.status_var.set(f"Next-version render failed: {error}")
+            messagebox.showerror(
+                "Render Again as Next Version", str(error), parent=self.root
+            )
+            return
+        try:
+            on_success(result)
+        finally:
+            if self._rerender_after_id is None:
+                self._rerender_busy = False
+
+    def _confirm_rerender_plan(self, plan: RerenderPlan) -> None:
+        name = f"{plan.source_data['shot_name']}_v{plan.next_version:03d}"
+        if not messagebox.askyesno(
+            "Render Again as Next Version",
+            f"Queue {name} using the saved settings from "
+            f"{plan.source_job_name}?\n\n"
+            f"Output folder: {plan.output_directory}\n\n"
+            "The worker will update the project to latest before rendering. "
+            "The completed job stays in history.\n\n"
+            "The version will advance further if another submission takes it first.",
+            parent=self.root,
+        ):
+            self.status_var.set("Next-version render canceled")
+            return
+        dispatcher = self.dispatcher_client
+        self.status_var.set(f"Queuing the next version of {plan.source_job_name}...")
+        self._run_rerender_task(
+            lambda: submit_next_version_rerender(plan, dispatcher),
+            self._rerender_submitted,
+        )
+
+    def _rerender_submitted(self, payload: dict[str, Any]) -> None:
+        name = f"{payload['shot_name']}_v{payload['render_version']:03d}"
+        self._refresh_jobs()
+        for item_id, job in self._jobs_by_item.items():
+            if job.job_id == payload["job_id"]:
+                self.job_tree.selection_set(item_id)
+                self.job_tree.focus(item_id)
+                self.job_tree.see(item_id)
+                break
+        self.status_var.set(f"Queued {name} using the saved render settings")
+
     def _resubmit_selected_jobs(self) -> None:
         selected_jobs = self._selected_jobs()
         if not selected_jobs:
@@ -2427,6 +2556,9 @@ class FarmRenderManagerApp:
         if self._render_time_after_id is not None:
             self.root.after_cancel(self._render_time_after_id)
             self._render_time_after_id = None
+        if self._rerender_after_id is not None:
+            self.root.after_cancel(self._rerender_after_id)
+            self._rerender_after_id = None
         self.auto_refresh_worker.stop()
         self.root.destroy()
 

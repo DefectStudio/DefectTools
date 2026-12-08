@@ -23,6 +23,7 @@ import {
   replaceJob,
   requestWorkerStop,
   resubmitJob,
+  rerenderJob,
   submitJob,
   workerStopRequested,
 } from "./jobs";
@@ -30,7 +31,7 @@ import type { JsonRecord } from "./types";
 import { createProject, listProjects, updateProject } from "./projects";
 
 const SERVICE_NAME = "defect-farm-api-v2";
-const SERVICE_VERSION = "0.9.0";
+const SERVICE_VERSION = "0.10.0";
 const API_ROOT = "/api/v1";
 
 function requestId(request: Request): string {
@@ -63,7 +64,7 @@ async function handleRequest(
         api_version: env.API_VERSION,
         environment: env.ENVIRONMENT,
         database: "connected",
-        features: { vram_plus_claims: true, job_controls: true, requeue_clears_blacklist: true, stale_worker_removal: true },
+        features: { vram_plus_claims: true, job_controls: true, requeue_clears_blacklist: true, stale_worker_removal: true, next_version_rerender: true },
       },
       200,
       id,
@@ -196,7 +197,7 @@ async function handleRequest(
   }
 
   const jobAction = new RegExp(
-    `^${API_ROOT}/jobs/([^/]+)/(heartbeat|release|complete|fail|stop|requeue|clear-blacklist|resubmit|replace)$`,
+    `^${API_ROOT}/jobs/([^/]+)/(heartbeat|release|complete|fail|stop|requeue|clear-blacklist|resubmit|replace|rerender)$`,
   ).exec(path);
   if (request.method === "POST" && jobAction) {
     const jobId = safeIdentifier(
@@ -204,6 +205,15 @@ async function handleRequest(
       "job_id",
     );
     const action = jobAction[2];
+    if (action === "rerender") {
+      requireRole(request, env, ["manager"]);
+      const result = await rerenderJob(env, jobId, await readJsonObject(request));
+      return jsonResponse(
+        { ok: true, created: result.created, idempotent_replay: !result.created, job: result.payload },
+        result.created ? 201 : 200,
+        id,
+      );
+    }
     if (action === "stop" || action === "requeue") {
       requireRole(request, env, ["manager"]);
       const result = await controlJob(env, jobId, action, await readJsonObject(request));

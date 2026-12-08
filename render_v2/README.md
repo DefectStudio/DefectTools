@@ -38,6 +38,20 @@ service refuses removal if it has checked in since the last refresh or still
 owns a live render lease. Jobs, history, blacklists, and render outputs are
 preserved. A removed worker reappears automatically if it checks in again.
 
+In the **Jobs** view, right-click one completed Unreal job and choose
+**Render Again as Next Version...**. The Manager checks the selected Dropbox
+repository for that render's version folders and MP4 files, includes versions
+already submitted to V2, and previews the next version. Confirm to queue a new
+job with the original render settings. Its EXR/MP4 names advance together; the
+completed job stays in history and the worker updates the project to latest as
+usual. The hosted service reserves the version atomically, so concurrent
+submissions can move the final version above the preview. An unavailable output
+folder stops submission rather than assuming it is empty. No local Unreal
+Editor is needed. Restart the Manager after updating its Python source.
+Workers also need the accompanying source update, which their normal idle
+auto-update installs. It refreshes rerender frame-count validation from the
+latest sequence so a changed shot duration does not falsely fail EXR completion.
+
 V1 production resources and credentials are not shared with V2. Machine settings,
 local databases, virtual environments, build outputs, and downloaded projects
 were not imported. Reconfigure preferences for these new app locations.

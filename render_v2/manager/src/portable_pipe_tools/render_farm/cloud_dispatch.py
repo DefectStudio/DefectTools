@@ -548,6 +548,27 @@ class DispatcherClient:
             body=replacement_job,
         )
 
+    def rerender_job(
+        self,
+        source_job_id: str,
+        job: dict[str, Any],
+        *,
+        expected_revision: int,
+        request_id: str,
+    ) -> dict[str, Any]:
+        """Atomically submit a new output version from a completed job."""
+        if not request_id.strip():
+            raise ValueError("A stable rerender request_id is required")
+        return self._request(
+            "POST",
+            f"/api/v1/jobs/{quote(source_job_id, safe='')}/rerender",
+            body={
+                "request_id": request_id,
+                "expected_revision": expected_revision,
+                "job": job,
+            },
+        )
+
     def list_projects(self, *, include_inactive: bool = False) -> list[dict[str, Any]]:
         response = self._request("GET", "/api/v1/projects",
                                  query={"include_inactive": "true" if include_inactive else None})

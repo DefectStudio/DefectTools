@@ -15,6 +15,7 @@
     "test:vram-plus": "node scripts/test-vram-plus.mjs",
     "test:job-controls": "node scripts/test-job-controls.mjs",
     "test:worker-removal": "node scripts/test-worker-removal.mjs",
+    "test:rerender": "node scripts/test-rerender.mjs",
     "types": "wrangler types",
     "types:check": "wrangler types --check"
   },

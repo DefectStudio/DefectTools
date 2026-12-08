@@ -340,6 +340,35 @@ def _load_unreal_object(object_path: str, label: str) -> Any:
     return loaded
 
 
+def _refresh_rerender_frame_metadata(job: dict[str, Any]) -> dict[str, Any] | None:
+    """Align opt-in rerender validation with the latest sequence playback.
+
+    This updates only the executor's in-memory copy. It never overrides the
+    sequence's actual playback range or rewrites the worker's job package.
+    """
+    if job.get("refresh_sequence_playback_range") is not True:
+        return None
+    sequence = _load_unreal_object(str(job["sequence"]), "Level Sequence")
+    start_value = sequence.get_playback_start()
+    end_value = sequence.get_playback_end()
+    start = getattr(start_value, "value", start_value)
+    end = getattr(end_value, "value", end_value)
+    if type(start) is not int or type(end) is not int or end <= start:
+        raise ValueError("The latest sequence must have a nonempty integer playback range.")
+    keys = ("frame_start", "frame_end", "frame_count", "frame_end_semantics", "frame_range_source")
+    submitted = {key: job.get(key) for key in keys}
+    effective = {
+        "frame_start": start,
+        "frame_end": end,
+        "frame_count": end - start,
+        "frame_end_semantics": "exclusive",
+        "frame_range_source": "latest_sequence_playback_range",
+    }
+    job.update(effective)
+    _log(f"Using latest sequence playback for rerender validation: [{start}, {end}) ({end - start} frames).")
+    return {"submitted": submitted, "effective": effective}
+
+
 def _graph_variables_by_name(graph: Any) -> dict[str, Any]:
     variables: dict[str, Any] = {}
     for variable in list(graph.get_variables() or []):
@@ -658,6 +687,7 @@ class RenderWorkerV2Executor(unreal.MoviePipelinePythonHostExecutor):
     # when Python float UProperties are represented by single-precision floats.
     progress_last_write_time = unreal.uproperty(str)
     progress_warning_sent = unreal.uproperty(bool)
+    rerender_frame_range_json = unreal.uproperty(str)
 
     def _post_init(self) -> None:
         self.active_pipeline = None
@@ -670,6 +700,7 @@ class RenderWorkerV2Executor(unreal.MoviePipelinePythonHostExecutor):
         self.progress_last_snapshot = ""
         self.progress_last_write_time = ""
         self.progress_warning_sent = False
+        self.rerender_frame_range_json = ""
 
     def _configure_progress(self, job: dict[str, Any]) -> None:
         self.progress_attempt = max(0, _progress_integer(job.get("attempt")))
@@ -800,6 +831,8 @@ class RenderWorkerV2Executor(unreal.MoviePipelinePythonHostExecutor):
             "output_validation": output_validation,
             "error_traceback": error_traceback,
         }
+        if self.rerender_frame_range_json:
+            result["rerender_frame_range"] = json.loads(self.rerender_frame_range_json)
         _write_json_atomic(result_path, result)
         _log(f"Wrote Unreal result: {result_path}")
 
@@ -846,6 +879,8 @@ class RenderWorkerV2Executor(unreal.MoviePipelinePythonHostExecutor):
             self.job_identifier = str(job.get("job_id") or "")
             _validate_job(job, self.job_json_path)
             _verify_worker_render_adapter(job, self.job_json_path, parameters)
+            frame_range = _refresh_rerender_frame_metadata(job)
+            self.rerender_frame_range_json = json.dumps(frame_range) if frame_range else ""
             self._configure_progress(job)
             _log(f"Loaded farm job: {self.job_identifier}")
 
@@ -915,6 +950,8 @@ class RenderWorkerV2Executor(unreal.MoviePipelinePythonHostExecutor):
         }
         try:
             job = _read_json_object(self.job_json_path)
+            if self.rerender_frame_range_json:
+                job.update(json.loads(self.rerender_frame_range_json)["effective"])
             output_files, output_validation = _validate_render_outputs(
                 job,
                 reported_output_files,

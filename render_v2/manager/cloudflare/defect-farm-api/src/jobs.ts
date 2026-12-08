@@ -1477,6 +1477,234 @@ function compactTimestamp(date: Date): string {
   return date.toISOString().replace(/[-:.]/g, "");
 }
 
+interface RenderVersionScope {
+  directory: string;
+  prefix: string;
+}
+
+const RERENDER_MUTABLE_FIELDS = new Set([
+  "job_id", "batch_id", "render_version", "submitted_utc", "submitted_by", "submitted_user",
+  "status", "attempt", "worker", "claimed_utc", "render_started_utc", "render_finished_utc",
+  "result", "last_failure", "blacklisted_workers", "progress", "progress_details",
+  "output_directory", "output_file_name_format", "mp4_file_name_format", "graph_variable_overrides",
+  "mrq_snapshot", "submission_fingerprint", "sync_policy", "dispatcher_coordination", "refresh_sequence_playback_range",
+  "revision", "updated_utc", "lease_token", "lease_expires_at", "stop_requested",
+  "git_branch", "git_upstream", "git_commit_after_pull", "git_commit_before_pull",
+  "git_pull_completed_utc", "git_pull_summary", "git_sync_status", "prepared_git_commit",
+  "rendered_git_commit", "submitted_git_commit", "worker_output_directory", "worker_show_file_server_path",
+  "worker_sync_policy", "worker_uproject", "worker_runtime_version", "worker_adapter", "worker_render_adapter",
+  "resubmitted_from_job_id", "resubmitted_utc", "resubmitted_by", "resubmitted_user",
+  "rerendered_from_job_id", "rerender_request_id", "rerendered_utc",
+]);
+
+function canonicalJson(value: unknown): string | undefined {
+  function ordered(item: unknown): unknown {
+    if (Array.isArray(item)) return item.map(ordered);
+    if (item !== null && typeof item === "object") {
+      return Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, child]) => [key, ordered(child)]));
+    }
+    return item;
+  }
+  return JSON.stringify(ordered(value));
+}
+
+function validateRerenderSettings(source: JsonRecord, candidate: JsonRecord, scope: RenderVersionScope): void {
+  function unchanged(field: string, expected: unknown, actual: unknown): void {
+    if (canonicalJson(expected) !== canonicalJson(actual)) {
+      throw new HttpError(400, "rerender_settings_changed", `A next-version rerender must preserve the saved ${field} setting.`);
+    }
+  }
+  for (const [field, value] of Object.entries(source)) {
+    if (!RERENDER_MUTABLE_FIELDS.has(field)) unchanged(field, value, candidate[field]);
+  }
+  if (candidate.sync_policy !== "latest" ||
+      (candidate.refresh_sequence_playback_range !== undefined && candidate.refresh_sequence_playback_range !== true)) {
+    throw new HttpError(400, "invalid_rerender", "Rerenders must use latest project content and a valid playback metadata refresh flag.");
+  }
+  unchanged("output directory", source.submitted_output_directory || source.output_directory, candidate.output_directory);
+  const oldStem = `${scope.prefix}_v${String(source.render_version).padStart(3, "0")}`;
+  const newStem = `${scope.prefix}_v${String(candidate.render_version).padStart(3, "0")}`;
+  const expression = new RegExp(oldStem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?=$|[./\\\\])", "gi");
+  const replacements = new Map<string, [unknown, unknown]>();
+  for (const [name, field] of [["filenameformat", "output_file_name_format"], ["mp4filenameformat", "mp4_file_name_format"]]) {
+    const oldValue = source[field as string];
+    const expected = typeof oldValue === "string" ? oldValue.replace(expression, () => newStem) : oldValue;
+    unchanged(field as string, expected, candidate[field as string]);
+    replacements.set(name as string, [oldValue, expected]);
+  }
+  const overrides = structuredClone(source.graph_variable_overrides);
+  if (overrides !== null && typeof overrides === "object" && !Array.isArray(overrides)) {
+    for (const [name, override] of Object.entries(overrides)) {
+      const pair = replacements.get(name.toLowerCase());
+      if (!pair || override === null || typeof override !== "object" || Array.isArray(override)) continue;
+      const record = override as JsonRecord;
+      for (const key of ["value", "serialized_value"]) if (record[key] === pair[0]) record[key] = pair[1];
+    }
+  }
+  unchanged("graph variables", overrides, candidate.graph_variable_overrides);
+  const snapshot = structuredClone(source.mrq_snapshot);
+  function updateSnapshot(node: unknown): void {
+    if (Array.isArray(node)) { node.forEach(updateSnapshot); return; }
+    if (node === null || typeof node !== "object") return;
+    const record = node as JsonRecord;
+    const pair = replacements.get(String(record.name ?? "").toLowerCase());
+    if (pair) for (const key of ["value", "serialized_value"]) if (record[key] === pair[0]) record[key] = pair[1];
+    Object.values(record).forEach(updateSnapshot);
+  }
+  updateSnapshot(snapshot);
+  unchanged("queue snapshot", snapshot, candidate.mrq_snapshot);
+}
+
+function renderVersionScope(payload: JsonRecord): RenderVersionScope {
+  const directory = requiredString(payload, "output_relative_directory", 2000)
+    .replaceAll("\\", "/").replace(/\/+$/, "");
+  const outputs = requireRecord(payload.outputs, "outputs");
+  const prefixes: string[] = [];
+  for (const [output, field] of [["exr", "output_file_name_format"], ["mp4", "mp4_file_name_format"]] as const) {
+    if (outputs[output] !== true) continue;
+    const firstPart = requiredString(payload, field, 2000).replaceAll("\\", "/").split("/")[0] ?? "";
+    const match = /^(.*)_v([0-9]{3,})$/i.exec(firstPart);
+    if (!match?.[1] || Number(match[2]) !== payload.render_version) {
+      throw new HttpError(400, "unsupported_render_output", "Rerender outputs must use the job's versioned output stem.");
+    }
+    prefixes.push(match[1]);
+  }
+  if (!prefixes.length || prefixes.some(prefix => prefix.toLowerCase() !== prefixes[0]?.toLowerCase())) {
+    throw new HttpError(400, "unsupported_render_output", "Enabled rerender outputs must share one versioned output stem.");
+  }
+  return { directory, prefix: prefixes[0] as string };
+}
+
+// A version belongs to a physical output parent/stem, rather than a graph asset
+// or a shot alone. This also recognizes jobs published before this endpoint.
+const RERENDER_SCOPE_SQL = `
+  version_owner.project = ?3 COLLATE NOCASE
+  AND rtrim(replace(COALESCE(json_extract(version_owner.payload_json,
+    '$.output_relative_directory'), ''), '\\', '/'), '/') = ?15 COLLATE NOCASE
+  AND (
+    (json_extract(version_owner.payload_json, '$.outputs.exr') = 1
+     AND substr(replace(COALESCE(json_extract(version_owner.payload_json,
+      '$.output_file_name_format'), ''), '\\', '/'), 1,
+        instr(replace(COALESCE(json_extract(version_owner.payload_json,
+          '$.output_file_name_format'), ''), '\\', '/'), '/') - 1)
+          = (?16 || '_v' || printf('%03d', version_owner.render_version)) COLLATE NOCASE)
+    OR
+    (json_extract(version_owner.payload_json, '$.outputs.mp4') = 1
+     AND replace(COALESCE(json_extract(version_owner.payload_json,
+      '$.mp4_file_name_format'), ''), '\\', '/')
+        = (?16 || '_v' || printf('%03d', version_owner.render_version)) COLLATE NOCASE)
+  )`;
+
+export async function rerenderJob(
+  env: Env,
+  sourceJobId: string,
+  data: JsonRecord,
+): Promise<{ created: boolean; row: JobRow; payload: JsonRecord }> {
+  const requestId = safeIdentifier(requiredString(data, "request_id", 128), "request_id");
+  const expectedRevision = requiredInteger(data, "expected_revision", 0, Number.MAX_SAFE_INTEGER);
+  async function priorRequest(): Promise<JobRow | null> {
+    const prior = await env.DB.prepare(
+      "SELECT * FROM jobs WHERE json_extract(payload_json, '$.rerender_request_id') = ?1 LIMIT 1",
+    ).bind(requestId).first<JobRow>();
+    if (prior && parseStoredRecord(prior.payload_json)?.rerendered_from_job_id !== sourceJobId) {
+      throw new HttpError(409, "request_id_conflict", "This rerender request ID belongs to a different source job.");
+    }
+    return prior;
+  }
+  async function replay(row: JobRow) {
+    return { created: false, row, payload: runtimePayload(row, await blacklistForJob(env, row.id)) };
+  }
+  const prior = await priorRequest();
+  if (prior) return replay(prior);
+  const source = await getJobRow(env, sourceJobId);
+  if (source.status !== "complete" || source.revision !== expectedRevision) {
+    throw new HttpError(409, "job_state_changed", "The source job must still be complete and match the selected revision. Refresh and try again.");
+  }
+  if (source.job_type !== "unreal_movie_render_graph") {
+    throw new HttpError(400, "unsupported_job_type", "Next-version rerender requires an Unreal Movie Render Graph job.");
+  }
+  const sourcePayload = parseStoredRecord(source.payload_json);
+  if (!sourcePayload) throw new Error(`Job ${sourceJobId} has no stored payload`);
+  const scope = renderVersionScope(sourcePayload);
+  const input = requireRecord(data.job, "job");
+  const normalized = normalizeJobPayload({
+    ...input,
+    resubmitted_from_job_id: null,
+    rerendered_from_job_id: sourceJobId,
+    rerender_request_id: requestId,
+    rerendered_utc: new Date().toISOString(),
+    progress: 0,
+    progress_details: null,
+  });
+  const candidateScope = renderVersionScope(normalized.payload);
+  if (normalized.id === sourceJobId || normalized.project !== source.project ||
+      normalized.shotName !== source.shot_name || normalized.jobType !== source.job_type ||
+      normalized.renderVersion === null || normalized.renderVersion <= (source.render_version ?? -1) ||
+      candidateScope.directory.toLowerCase() !== scope.directory.toLowerCase() ||
+      candidateScope.prefix.toLowerCase() !== scope.prefix.toLowerCase()) {
+    throw new HttpError(400, "invalid_rerender", "A rerender must preserve the source project, shot, job type and output stem, with a new ID and higher version.");
+  }
+  validateRerenderSettings(sourcePayload, normalized.payload, scope);
+  const fingerprint = optionalString(normalized.payload, "submission_fingerprint", 200) ?? "";
+  const bindings = [
+    normalized.id, normalized.batchId, normalized.project, normalized.jobType,
+    normalized.shotName, normalized.renderVersion, normalized.priority,
+    normalized.submittedAt, normalized.submittedBy, normalized.submittedUser,
+    normalized.payloadJson, sourceJobId, expectedRevision, requestId,
+    scope.directory, scope.prefix, fingerprint,
+  ];
+  // The version check and insertion are one SQLite statement. Two Managers
+  // cannot both pass the check before either one's reservation is visible.
+  const results = await env.DB.batch([
+    env.DB.prepare(`
+      INSERT INTO jobs (
+        id, batch_id, project, job_type, shot_name, render_version,
+        status, priority, submitted_at, submitted_by, submitted_user,
+        updated_at, payload_json
+      ) SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'queued', ?7, ?8, ?9, ?10, ${NOW_SQL}, ?11
+      FROM jobs AS source
+      WHERE source.id = ?12 AND source.status = 'complete' AND source.revision = ?13
+        AND NOT EXISTS (SELECT 1 FROM jobs
+          WHERE json_extract(payload_json, '$.rerender_request_id') = ?14)
+        AND NOT EXISTS (SELECT 1 FROM jobs AS version_owner
+          WHERE ${RERENDER_SCOPE_SQL} AND version_owner.render_version >= ?6)
+        AND (?17 = '' OR NOT EXISTS (SELECT 1 FROM jobs
+          WHERE status IN ('queued', 'rendering')
+            AND json_extract(payload_json, '$.submission_fingerprint') = ?17))
+      ON CONFLICT(id) DO NOTHING
+    `).bind(...bindings),
+    env.DB.prepare(`
+      INSERT INTO job_events (job_id, event_type, created_at, details_json)
+      SELECT ?1, 'rerender_submitted', ${NOW_SQL},
+        json_object('rerendered_from_job_id', ?2, 'request_id', ?3)
+      WHERE EXISTS (SELECT 1 FROM jobs WHERE id = ?1
+        AND json_extract(payload_json, '$.rerender_request_id') = ?3)
+        AND NOT EXISTS (SELECT 1 FROM job_events
+          WHERE job_id = ?1 AND event_type = 'rerender_submitted')
+    `).bind(normalized.id, sourceJobId, requestId),
+  ]);
+  if ((results[0]?.meta.changes ?? 0) > 0) {
+    const row = await getJobRow(env, normalized.id);
+    return { created: true, row, payload: runtimePayload(row, []) };
+  }
+  const raced = await priorRequest();
+  if (raced) return replay(raced);
+  const currentSource = await getJobRow(env, sourceJobId);
+  if (currentSource.status !== "complete" || currentSource.revision !== expectedRevision) {
+    throw new HttpError(409, "job_state_changed", "The source job changed before the rerender could be submitted.");
+  }
+  const maximum = await env.DB.prepare(`
+    SELECT MAX(version_owner.render_version) AS version FROM jobs AS version_owner
+    WHERE ${RERENDER_SCOPE_SQL}
+  `).bind(...bindings.slice(0, 16)).first<{ version: number | null }>();
+  if (maximum?.version !== null && maximum?.version !== undefined && maximum.version >= normalized.renderVersion) {
+    throw new HttpError(409, "render_version_conflict", "Another job already reserved this render version. Choose the next version.",
+      { next_render_version: maximum.version + 1 });
+  }
+  throw new HttpError(409, "rerender_conflict", "The rerender ID or fingerprint is already in use. Refresh and try again.");
+}
+
 export async function resubmitJob(
   env: Env,
   sourceJobId: string,
