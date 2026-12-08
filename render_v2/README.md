@@ -62,6 +62,17 @@ jobs can also **Remove from Group**. These actions preserve the render jobs.
 Render controls act on selected visible jobs, never a folder's hidden contents;
 Ctrl+A includes the jobs in expanded folders and skips collapsed folders.
 
+Right-click a folder and choose **Render Group Again as Next Version** to
+repeat every job in that group, including members hidden by a project filter.
+All members must be completed Unreal jobs with accessible Dropbox output
+folders; the Manager checks every job before offering one batch confirmation.
+Each accepted next-version job replaces its old job record inside the same
+group atomically. The original Dropbox renders are preserved. If part of a
+batch fails, accepted replacements stay queued and unsuccessful originals stay
+in the group. Retry uses the same request identities to avoid duplicate jobs;
+the same Manager session can resume a partially submitted batch from the group
+menu. Wait for submission to finish before closing the Manager.
+
 V1 production resources and credentials are not shared with V2. Machine settings,
 local databases, virtual environments, build outputs, and downloaded projects
 were not imported. Reconfigure preferences for these new app locations.

@@ -229,3 +229,27 @@ job automatically clears its folder membership through its foreign key.
 Run `npm run test:job-groups` for the isolated Miniflare/D1 suite. Set
 `DEFECT_FARM_TEST_CACHE` under `E:\AICache`, and optionally
 `DEFECT_FARM_TEST_RUNTIME` to the separate dependency installation directory.
+
+## Replace grouped jobs with their next versions
+
+Service `0.12.0` adds manager-only
+`POST /api/v1/jobs/{source_job_id}/rerender-in-group`. It accepts the normal
+rerender body (`request_id`, `expected_revision`, `job`) plus required
+`replace_source_group_id`. The source must still be complete and a member of
+that active folder. One D1 transaction creates the next-version queued job,
+places it in that folder, advances the folder revision, and deletes the old
+job record and its associated history. Render output files are untouched.
+Any failed swap rolls back all of those database changes.
+
+Success and idempotent replay return `source_deleted: true`, `group_id`,
+`group_member`, and the accepted `job`. Replays find the accepted request before
+looking up the deleted source and do not reset a live child lease or reapply
+membership. If another Manager subsequently moves the new job, replay reports
+`group_member: false` while retaining the accepted replacement receipt.
+
+`GET /health` advertises `features.group_rerender_replace: true`. Require that
+capability before group submission. The distinct route ensures an older API
+returns 404 without queueing an incomplete replacement. Ordinary `/rerender`
+retains the completed source and rejects a group replacement body. There is no
+additional migration beyond the existing shared-folder migration. Run
+`npm run test:group-rerender` for atomic swap, rollback, race and replay checks.

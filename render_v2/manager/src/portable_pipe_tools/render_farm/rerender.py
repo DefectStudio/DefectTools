@@ -30,6 +30,7 @@ _RUNTIME_FIELDS = {
     "worker_uproject", "worker_runtime_version", "worker_adapter", "worker_render_adapter",
     "resubmitted_from_job_id", "resubmitted_utc", "resubmitted_by", "resubmitted_user",
     "rerendered_from_job_id", "rerender_request_id", "rerendered_utc",
+    "rerender_group_id", "rerender_replaced_source",
 }
 _FINGERPRINT_FIELDS = (
     "project", "uproject", "level", "sequence", "render_config", "frame_start",
@@ -274,11 +275,13 @@ def _build_candidate(plan: RerenderPlan, version: int) -> dict[str, Any]:
     return data
 
 
-def submit_next_version_rerender(
+def submit_next_version_rerender_receipt(
     plan: RerenderPlan,
     dispatcher: DispatcherClient,
+    *,
+    replace_source_group_id: str | None = None,
 ) -> dict[str, Any]:
-    """Create a fresh job, advancing safely if another submission won a version."""
+    """Return a durable submission receipt, preserving stable retry identity."""
     version = max(plan.next_version, _highest_disk_version(plan.output_directory, plan.stem_prefix) + 1)
     for _ in range(10):
         candidate = _build_candidate(plan, version)
@@ -286,6 +289,8 @@ def submit_next_version_rerender(
             response = dispatcher.rerender_job(
                 plan.source_job_id, candidate, expected_revision=plan.source_revision,
                 request_id=plan.request_id,
+                **({"replace_source_group_id": replace_source_group_id}
+                   if replace_source_group_id is not None else {}),
             )
         except DispatcherError as error:
             if error.code != "render_version_conflict":
@@ -301,6 +306,24 @@ def submit_next_version_rerender(
         if not isinstance(payload, dict) or not payload.get("job_id"):
             raise DispatcherError("The dispatcher did not confirm the new render job.",
                                   code="invalid_dispatcher_response", response=response)
-        return payload
+        if replace_source_group_id is not None and (
+            response.get("source_deleted") is not True
+            or response.get("group_id") != replace_source_group_id
+        ):
+            raise DispatcherError("The dispatcher did not confirm the old job was replaced in its group.",
+                                  code="invalid_dispatcher_response", response=response)
+        return response
     raise DispatcherError("Other submissions repeatedly claimed the next render version. Refresh and try again.",
                           code="render_version_contention")
+
+
+def submit_next_version_rerender(
+    plan: RerenderPlan,
+    dispatcher: DispatcherClient,
+    *,
+    replace_source_group_id: str | None = None,
+) -> dict[str, Any]:
+    """Create a fresh job, advancing safely if another submission won a version."""
+    return submit_next_version_rerender_receipt(
+        plan, dispatcher, replace_source_group_id=replace_source_group_id
+    )["job"]

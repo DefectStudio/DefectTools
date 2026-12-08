@@ -594,17 +594,24 @@ class DispatcherClient:
         *,
         expected_revision: int,
         request_id: str,
+        replace_source_group_id: str | None = None,
     ) -> dict[str, Any]:
         """Atomically submit a new output version from a completed job."""
         if not request_id.strip():
             raise ValueError("A stable rerender request_id is required")
+        if replace_source_group_id is not None and (
+            not isinstance(replace_source_group_id, str) or not replace_source_group_id.strip()
+        ):
+            raise ValueError("A group ID is required for group replacement")
+        action = "rerender-in-group" if replace_source_group_id is not None else "rerender"
         return self._request(
             "POST",
-            f"/api/v1/jobs/{quote(source_job_id, safe='')}/rerender",
+            f"/api/v1/jobs/{quote(source_job_id, safe='')}/{action}",
             body={
                 "request_id": request_id,
                 "expected_revision": expected_revision,
                 "job": job,
+                **({"replace_source_group_id": replace_source_group_id} if replace_source_group_id is not None else {}),
             },
         )
 

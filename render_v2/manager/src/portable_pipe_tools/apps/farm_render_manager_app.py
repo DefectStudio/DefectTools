@@ -38,6 +38,12 @@ from portable_pipe_tools.render_farm.get_all_render_jobs import (
     get_all_render_jobs,
 )
 from portable_pipe_tools.render_farm.get_render_log import get_render_log
+from portable_pipe_tools.render_farm.group_rerender import (
+    GroupRerenderPlan,
+    GroupRerenderResult,
+    prepare_group_next_version_rerender,
+    submit_group_next_version_rerender,
+)
 from portable_pipe_tools.render_farm.job_groups import (
     JobGroup,
     create_job_group,
@@ -308,6 +314,9 @@ class FarmRenderManagerApp:
         self._rerender_after_id: str | None = None
         self._rerender_busy = False
         self._rerender_results: Queue[tuple[Any, Exception | None]] = Queue()
+        self._rerender_progress: Queue[str] = Queue()
+        self._pending_group_rerenders: dict[str, tuple[GroupRerenderPlan, GroupRerenderResult]] = {}
+        self._group_rerender_active = False
         self._closing = False
         self.auto_refresh_worker = AutoRefreshWorker(
             repository_path_provider=lambda: self.repository_path,
@@ -852,6 +861,12 @@ class FarmRenderManagerApp:
         )
         self.group_context_menu.add_command(label="Rename Group...", command=self._rename_selected_group)
         self.group_context_menu.add_command(label="Ungroup Render Jobs", command=self._dissolve_selected_group)
+        self.group_context_menu.add_separator()
+        self.group_context_menu.add_command(
+            label="Render Group Again as Next Version",
+            command=self._rerender_selected_group,
+        )
+        self._rerender_group_menu_index = int(self.group_context_menu.index("end"))
 
     def _build_worker_list(self, parent: ttk.Frame) -> None:
         self.worker_tree = self._create_tree(
@@ -1363,7 +1378,7 @@ class FarmRenderManagerApp:
                 continue
             if self.repository_path != result.repository_path:
                 continue
-            if self._group_busy:
+            if self._group_busy or self._rerender_busy:
                 continue
             if result.generation is not None and result.generation != self._job_groups_generation:
                 continue
@@ -1899,9 +1914,15 @@ class FarmRenderManagerApp:
                 len(self.job_tree.selection()) == 1
                 and getattr(self, "dispatcher_client", None) is not None
                 and not self._group_busy
+                and not self._rerender_busy
             )
             for index in (0, 1):
                 self.group_context_menu.entryconfigure(index, state="normal" if can_edit else "disabled")
+            self.group_context_menu.entryconfigure(
+                self._rerender_group_menu_index,
+                state="normal" if can_edit and self.repository_path is not None
+                and bool(self._groups_by_item[row_id].job_ids) else "disabled",
+            )
             try:
                 self.group_context_menu.tk_popup(event.x_root, event.y_root)
             finally:
@@ -1936,6 +1957,7 @@ class FarmRenderManagerApp:
                 == "unreal_movie_render_graph"
                 and self.repository_path is not None
                 and not self._rerender_busy
+                and not self._group_busy
             ) else "disabled",
         )
         can_recover_stalled = (
@@ -1966,12 +1988,12 @@ class FarmRenderManagerApp:
         self.job_context_menu.entryconfigure(
             self._group_jobs_menu_index,
             state="normal" if can_control and only_jobs and len(selected_jobs) >= 2
-            and not self._group_busy else "disabled",
+            and not self._group_busy and not self._rerender_busy else "disabled",
         )
         grouped_ids = {job_id for group in self.all_job_groups for job_id in group.job_ids}
         self.job_context_menu.entryconfigure(
             self._remove_from_group_menu_index,
-            state="normal" if can_control and only_jobs and not self._group_busy
+            state="normal" if can_control and only_jobs and not self._group_busy and not self._rerender_busy
             and any(job.job_id in grouped_ids for job in selected_jobs) else "disabled",
         )
         self.job_context_menu.entryconfigure(
@@ -2461,7 +2483,7 @@ class FarmRenderManagerApp:
         self.status_var.set(f"Cleared the black list for {changed_count} render {suffix}")
 
     def _group_selected_jobs(self) -> None:
-        if self._group_busy:
+        if self._group_busy or self._rerender_busy:
             return
         jobs = self._selected_jobs()
         dispatcher = self.dispatcher_client
@@ -2485,7 +2507,7 @@ class FarmRenderManagerApp:
 
     def _rename_selected_group(self) -> None:
         group, dispatcher = self._selected_group(), self.dispatcher_client
-        if group is None or dispatcher is None or self._group_busy:
+        if group is None or dispatcher is None or self._group_busy or self._rerender_busy:
             return
         name = simpledialog.askstring(
             "Rename Group", "Group name:", initialvalue=group.name, parent=self.root
@@ -2500,7 +2522,7 @@ class FarmRenderManagerApp:
 
     def _dissolve_selected_group(self) -> None:
         group, dispatcher = self._selected_group(), self.dispatcher_client
-        if group is None or dispatcher is None or self._group_busy:
+        if group is None or dispatcher is None or self._group_busy or self._rerender_busy:
             return
         self.status_var.set(f"Ungrouping {group.name}...")
         self._run_group_task(
@@ -2510,7 +2532,7 @@ class FarmRenderManagerApp:
 
     def _remove_selected_jobs_from_groups(self) -> None:
         jobs, dispatcher = self._selected_jobs(), self.dispatcher_client
-        if not jobs or dispatcher is None or self._group_busy:
+        if not jobs or dispatcher is None or self._group_busy or self._rerender_busy:
             return
         if any(job.control_source != "cloud" for job in jobs):
             return
@@ -2569,8 +2591,109 @@ class FarmRenderManagerApp:
         self._refresh_jobs()
         self.status_var.set(message)
 
+    def _rerender_selected_group(self) -> None:
+        group, dispatcher, repository = self._selected_group(), self.dispatcher_client, self.repository_path
+        if (group is None or not group.job_ids or dispatcher is None or repository is None
+                or self._group_busy or self._rerender_busy):
+            return
+        pending = self._pending_group_rerenders.get(group.group_id)
+        if pending is not None:
+            self._confirm_group_rerender_plan(pending[0], pending[1])
+            return
+        self.status_var.set(f"Checking next versions for every job in {group.name}...")
+        self._run_rerender_task(
+            lambda: prepare_group_next_version_rerender(group, dispatcher, repository),
+            self._confirm_group_rerender_plan,
+            error_title="Render Group Again as Next Version",
+        )
+
+    def _confirm_group_rerender_plan(
+        self, plan: GroupRerenderPlan, previous_result: GroupRerenderResult | None = None
+    ) -> None:
+        completed_ids = {item.source_job_id for item in previous_result.submitted} if previous_result else set()
+        remaining = [item for item in plan.plans if item.source_job_id not in completed_ids]
+        preview = "\n".join(
+            f"{item.source_job_name} -> {item.source_data['shot_name']}_v{item.next_version:03d}"
+            for item in remaining[:12]
+        )
+        if len(remaining) > 12:
+            preview += f"\n... and {len(remaining) - 12} more jobs."
+        prompt = (
+            f'Render {len(remaining)} jobs in "{plan.group.name}" as their next versions?\n\n'
+            f"{preview}\n\n"
+            "Each new job replaces its original inside this same group. "
+            "The old job record is deleted only after its replacement is safely queued.\n\n"
+            "Existing Dropbox renders are preserved. Workers update the project to latest. "
+            "Versions can advance if another submission takes them first."
+        )
+        if completed_ids:
+            prompt += f"\n\n{len(completed_ids)} jobs were already replaced and will not be submitted again."
+        if not messagebox.askyesno(
+            "Render Group Again as Next Version", prompt,
+            icon="warning", default="no", parent=self.root,
+        ):
+            self.status_var.set("Group rerender canceled; previously accepted replacements are preserved")
+            return
+        dispatcher = self.dispatcher_client
+        self._group_rerender_active = True
+        self.status_var.set(f"Queuing next versions for {plan.group.name}...")
+        self._run_rerender_task(
+            lambda: submit_group_next_version_rerender(
+                plan, dispatcher, previous_result=previous_result,
+                on_progress=self._rerender_progress.put,
+            ),
+            lambda result: self._group_rerender_submitted(plan, result),
+            error_title="Render Group Again as Next Version",
+        )
+
+    def _group_rerender_submitted(self, plan: GroupRerenderPlan, result: GroupRerenderResult) -> None:
+        self._group_rerender_active = False
+        self._job_groups_generation += 1
+        if result.errors:
+            self._pending_group_rerenders[plan.group.group_id] = (plan, result)
+        else:
+            self._pending_group_rerenders.pop(plan.group.group_id, None)
+        self._refresh_jobs()
+        folder = f"group:{plan.group.group_id}"
+        if folder in self._groups_by_item:
+            self.job_tree.selection_set(folder)
+            self.job_tree.focus(folder)
+            self.job_tree.see(folder)
+            self._on_job_selected(None)
+        summary = f"Replaced {len(result.submitted)} of {len(plan.plans)} jobs in {plan.group.name}"
+        self.status_var.set(summary)
+        if result.errors:
+            details = "\n".join(f"{item.source_job_name}: {item.message}" for item in result.errors[:10])
+            if len(result.errors) > 10:
+                details += f"\n... and {len(result.errors) - 10} more errors."
+            if messagebox.askretrycancel(
+                "Render Group Again as Next Version",
+                f"{summary}.\n\n{details}\n\n"
+                "Retry only the failed or unconfirmed replacements? "
+                "Already accepted jobs will not be repeated. You can also retry later "
+                "from this group's menu while this Manager stays open.",
+                parent=self.root,
+            ):
+                dispatcher = self.dispatcher_client
+                self._group_rerender_active = True
+                self._run_rerender_task(
+                    lambda: submit_group_next_version_rerender(
+                        plan, dispatcher, previous_result=result,
+                        on_progress=self._rerender_progress.put,
+                    ),
+                    lambda retried: self._group_rerender_submitted(plan, retried),
+                    error_title="Render Group Again as Next Version",
+                )
+        elif any(not item.group_member for item in result.submitted):
+            messagebox.showinfo(
+                "Render Group Again as Next Version",
+                "The replacements were queued. Some were subsequently moved out of "
+                "this group by another Manager; their current placement was preserved.",
+                parent=self.root,
+            )
+
     def _rerender_selected_job(self) -> None:
-        if self._rerender_busy:
+        if self._rerender_busy or getattr(self, "_group_busy", False):
             return
         selected = self._selected_jobs()
         if (
@@ -2598,10 +2721,18 @@ class FarmRenderManagerApp:
         )
 
     def _run_rerender_task(
-        self, operation: Callable[[], Any], on_success: Callable[[Any], None]
+        self, operation: Callable[[], Any], on_success: Callable[[Any], None],
+        *, error_title: str = "Render Again as Next Version",
     ) -> None:
         """Keep Dropbox scans and network requests off Tk's event thread."""
         self._rerender_busy = True
+        progress = getattr(self, "_rerender_progress", None)
+        if progress is not None:
+            while True:
+                try:
+                    progress.get_nowait()
+                except Empty:
+                    break
 
         def run() -> None:
             try:
@@ -2613,25 +2744,35 @@ class FarmRenderManagerApp:
 
         Thread(target=run, name="FarmRenderManagerRerender", daemon=True).start()
         self._rerender_after_id = self.root.after(
-            100, lambda: self._poll_rerender_result(on_success)
+            100, lambda: self._poll_rerender_result(on_success, error_title=error_title)
         )
 
-    def _poll_rerender_result(self, on_success: Callable[[Any], None]) -> None:
+    def _poll_rerender_result(
+        self, on_success: Callable[[Any], None], *, error_title: str = "Render Again as Next Version"
+    ) -> None:
         self._rerender_after_id = None
         if self._closing:
             return
+        progress = getattr(self, "_rerender_progress", None)
+        if progress is not None:
+            while True:
+                try:
+                    self.status_var.set(progress.get_nowait())
+                except Empty:
+                    break
         try:
             result, error = self._rerender_results.get_nowait()
         except Empty:
             self._rerender_after_id = self.root.after(
-                100, lambda: self._poll_rerender_result(on_success)
+                100, lambda: self._poll_rerender_result(on_success, error_title=error_title)
             )
             return
         if error is not None:
             self._rerender_busy = False
+            self._group_rerender_active = False
             self.status_var.set(f"Next-version render failed: {error}")
             messagebox.showerror(
-                "Render Again as Next Version", str(error), parent=self.root
+                error_title, str(error), parent=self.root
             )
             return
         try:
@@ -2819,6 +2960,14 @@ class FarmRenderManagerApp:
 
     def _on_close(self) -> None:
         if self._closing:
+            return
+        if getattr(self, "_group_rerender_active", False) and self._rerender_busy:
+            messagebox.showinfo(
+                "Group Render Submission In Progress",
+                "Please wait for this group submission to finish before closing the Manager. "
+                "Once the jobs are queued, their renders continue independently on the farm.",
+                parent=self.root,
+            )
             return
         self._closing = True
         if self._auto_refresh_after_id is not None:

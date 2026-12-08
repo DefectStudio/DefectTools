@@ -32,7 +32,7 @@ import { createProject, listProjects, updateProject } from "./projects";
 import { createJobGroup, dissolveJobGroup, listJobGroups, removeJobsFromGroups, renameJobGroup } from "./job-groups";
 
 const SERVICE_NAME = "defect-farm-api-v2";
-const SERVICE_VERSION = "0.11.0";
+const SERVICE_VERSION = "0.12.0";
 const API_ROOT = "/api/v1";
 
 function requestId(request: Request): string {
@@ -65,7 +65,7 @@ async function handleRequest(
         api_version: env.API_VERSION,
         environment: env.ENVIRONMENT,
         database: "connected",
-        features: { vram_plus_claims: true, job_controls: true, requeue_clears_blacklist: true, stale_worker_removal: true, next_version_rerender: true, job_groups: true },
+        features: { vram_plus_claims: true, job_controls: true, requeue_clears_blacklist: true, stale_worker_removal: true, next_version_rerender: true, job_groups: true, group_rerender_replace: true },
       },
       200,
       id,
@@ -223,7 +223,7 @@ async function handleRequest(
   }
 
   const jobAction = new RegExp(
-    `^${API_ROOT}/jobs/([^/]+)/(heartbeat|release|complete|fail|stop|requeue|clear-blacklist|resubmit|replace|rerender)$`,
+    `^${API_ROOT}/jobs/([^/]+)/(heartbeat|release|complete|fail|stop|requeue|clear-blacklist|resubmit|replace|rerender|rerender-in-group)$`,
   ).exec(path);
   if (request.method === "POST" && jobAction) {
     const jobId = safeIdentifier(
@@ -231,11 +231,17 @@ async function handleRequest(
       "job_id",
     );
     const action = jobAction[2];
-    if (action === "rerender") {
+    if (action === "rerender" || action === "rerender-in-group") {
       requireRole(request, env, ["manager"]);
-      const result = await rerenderJob(env, jobId, await readJsonObject(request));
+      const body = await readJsonObject(request);
+      if (action === "rerender-in-group") requiredString(body, "replace_source_group_id", 128);
+      else if (body.replace_source_group_id !== undefined) {
+        throw new HttpError(400, "group_rerender_route_required", "Group replacement must use the rerender-in-group route.");
+      }
+      const result = await rerenderJob(env, jobId, body);
       return jsonResponse(
-        { ok: true, created: result.created, idempotent_replay: !result.created, job: result.payload },
+        { ok: true, created: result.created, idempotent_replay: !result.created, job: result.payload,
+          source_deleted: result.sourceDeleted, group_id: result.groupId, group_member: result.groupMember },
         result.created ? 201 : 200,
         id,
       );

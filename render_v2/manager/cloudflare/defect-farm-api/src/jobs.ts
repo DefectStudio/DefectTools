@@ -1495,6 +1495,7 @@ const RERENDER_MUTABLE_FIELDS = new Set([
   "worker_sync_policy", "worker_uproject", "worker_runtime_version", "worker_adapter", "worker_render_adapter",
   "resubmitted_from_job_id", "resubmitted_utc", "resubmitted_by", "resubmitted_user",
   "rerendered_from_job_id", "rerender_request_id", "rerendered_utc",
+  "rerender_group_id", "rerender_replaced_source",
 ]);
 
 function canonicalJson(value: unknown): string | undefined {
@@ -1600,20 +1601,41 @@ export async function rerenderJob(
   env: Env,
   sourceJobId: string,
   data: JsonRecord,
-): Promise<{ created: boolean; row: JobRow; payload: JsonRecord }> {
+): Promise<{ created: boolean; row: JobRow; payload: JsonRecord; sourceDeleted: boolean; groupId: string | null; groupMember: boolean }> {
   const requestId = safeIdentifier(requiredString(data, "request_id", 128), "request_id");
   const expectedRevision = requiredInteger(data, "expected_revision", 0, Number.MAX_SAFE_INTEGER);
+  const rawGroupId = optionalString(data, "replace_source_group_id", 128);
+  const groupId = rawGroupId === null ? null : safeIdentifier(rawGroupId, "replace_source_group_id");
+  async function sourceMembershipIsCurrent(): Promise<boolean> {
+    if (groupId === null) return true;
+    return Boolean(await env.DB.prepare(`
+      SELECT 1 AS ok FROM job_group_members AS member
+      JOIN job_groups AS folder ON folder.id = member.group_id
+      WHERE member.job_id = ?1 AND member.group_id = ?2 AND folder.deleted_at IS NULL
+    `).bind(sourceJobId, groupId).first());
+  }
   async function priorRequest(): Promise<JobRow | null> {
     const prior = await env.DB.prepare(
       "SELECT * FROM jobs WHERE json_extract(payload_json, '$.rerender_request_id') = ?1 LIMIT 1",
     ).bind(requestId).first<JobRow>();
-    if (prior && parseStoredRecord(prior.payload_json)?.rerendered_from_job_id !== sourceJobId) {
-      throw new HttpError(409, "request_id_conflict", "This rerender request ID belongs to a different source job.");
+    if (prior) {
+      const stored = parseStoredRecord(prior.payload_json);
+      if (stored?.rerendered_from_job_id !== sourceJobId ||
+          (stored?.rerender_replaced_source === true) !== (groupId !== null) ||
+          (stored?.rerender_group_id ?? null) !== groupId) {
+        throw new HttpError(409, "request_id_conflict", "This rerender request ID belongs to a different source job, group, or operation.");
+      }
     }
     return prior;
   }
   async function replay(row: JobRow) {
-    return { created: false, row, payload: runtimePayload(row, await blacklistForJob(env, row.id)) };
+    const member = groupId === null ? false : Boolean(await env.DB.prepare(`
+      SELECT 1 AS ok FROM job_group_members AS member
+      JOIN job_groups AS folder ON folder.id = member.group_id
+      WHERE member.job_id = ?1 AND member.group_id = ?2 AND folder.deleted_at IS NULL
+    `).bind(row.id, groupId).first());
+    return { created: false, row, payload: runtimePayload(row, await blacklistForJob(env, row.id)),
+      sourceDeleted: groupId !== null, groupId, groupMember: member };
   }
   const prior = await priorRequest();
   if (prior) return replay(prior);
@@ -1623,6 +1645,9 @@ export async function rerenderJob(
   }
   if (source.job_type !== "unreal_movie_render_graph") {
     throw new HttpError(400, "unsupported_job_type", "Next-version rerender requires an Unreal Movie Render Graph job.");
+  }
+  if (!await sourceMembershipIsCurrent()) {
+    throw new HttpError(409, "group_membership_changed", "The source job no longer belongs to this active group. Refresh before rendering it again.");
   }
   const sourcePayload = parseStoredRecord(source.payload_json);
   if (!sourcePayload) throw new Error(`Job ${sourceJobId} has no stored payload`);
@@ -1634,6 +1659,8 @@ export async function rerenderJob(
     rerendered_from_job_id: sourceJobId,
     rerender_request_id: requestId,
     rerendered_utc: new Date().toISOString(),
+    rerender_group_id: groupId,
+    rerender_replaced_source: groupId !== null,
     progress: 0,
     progress_details: null,
   });
@@ -1652,7 +1679,7 @@ export async function rerenderJob(
     normalized.shotName, normalized.renderVersion, normalized.priority,
     normalized.submittedAt, normalized.submittedBy, normalized.submittedUser,
     normalized.payloadJson, sourceJobId, expectedRevision, requestId,
-    scope.directory, scope.prefix, fingerprint,
+    scope.directory, scope.prefix, fingerprint, groupId,
   ];
   // The version check and insertion are one SQLite statement. Two Managers
   // cannot both pass the check before either one's reservation is visible.
@@ -1665,6 +1692,11 @@ export async function rerenderJob(
       ) SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'queued', ?7, ?8, ?9, ?10, ${NOW_SQL}, ?11
       FROM jobs AS source
       WHERE source.id = ?12 AND source.status = 'complete' AND source.revision = ?13
+        AND (?18 IS NULL OR EXISTS (
+          SELECT 1 FROM job_group_members AS member
+          JOIN job_groups AS folder ON folder.id = member.group_id
+          WHERE member.job_id = source.id AND member.group_id = ?18 AND folder.deleted_at IS NULL
+        ))
         AND NOT EXISTS (SELECT 1 FROM jobs
           WHERE json_extract(payload_json, '$.rerender_request_id') = ?14)
         AND NOT EXISTS (SELECT 1 FROM jobs AS version_owner
@@ -1674,6 +1706,45 @@ export async function rerenderJob(
             AND json_extract(payload_json, '$.submission_fingerprint') = ?17))
       ON CONFLICT(id) DO NOTHING
     `).bind(...bindings),
+    ...(groupId === null ? [] : [
+      env.DB.prepare(`
+        INSERT INTO job_group_members (job_id, group_id, added_at)
+        SELECT ?1, ?2, ${NOW_SQL} FROM jobs AS child
+        JOIN jobs AS source ON source.id = ?3
+        JOIN job_group_members AS old_member ON old_member.job_id = source.id
+        JOIN job_groups AS folder ON folder.id = old_member.group_id
+        WHERE child.id = ?1 AND json_extract(child.payload_json, '$.rerender_request_id') = ?4
+          AND source.status = 'complete' AND source.revision = ?5
+          AND old_member.group_id = ?2 AND folder.deleted_at IS NULL
+      `).bind(normalized.id, groupId, sourceJobId, requestId, expectedRevision),
+      env.DB.prepare(`
+        UPDATE job_groups SET revision = revision + 1, updated_at = ${NOW_SQL}
+        WHERE id = ?1 AND deleted_at IS NULL
+          AND EXISTS (SELECT 1 FROM job_group_members WHERE job_id = ?2 AND group_id = ?1)
+          AND EXISTS (SELECT 1 FROM jobs AS source
+            JOIN job_group_members AS member ON member.job_id = source.id
+            WHERE source.id = ?3 AND source.status = 'complete' AND source.revision = ?4 AND member.group_id = ?1)
+          AND EXISTS (SELECT 1 FROM jobs WHERE id = ?2
+            AND json_extract(payload_json, '$.rerender_request_id') = ?5)
+      `).bind(groupId, normalized.id, sourceJobId, expectedRevision, requestId),
+      env.DB.prepare(`
+        DELETE FROM jobs WHERE id = ?1 AND status = 'complete' AND revision = ?2
+          AND EXISTS (SELECT 1 FROM job_group_members WHERE job_id = ?1 AND group_id = ?3)
+          AND EXISTS (SELECT 1 FROM job_groups WHERE id = ?3 AND deleted_at IS NULL)
+          AND EXISTS (SELECT 1 FROM jobs AS child
+            JOIN job_group_members AS member ON member.job_id = child.id
+            WHERE child.id = ?4 AND member.group_id = ?3
+              AND json_extract(child.payload_json, '$.rerender_request_id') = ?5)
+      `).bind(sourceJobId, expectedRevision, groupId, normalized.id, requestId),
+      // A failed swap must roll back the child, membership, and source together.
+      // CASE is lazy: malformed JSON deliberately aborts only an invalid result.
+      env.DB.prepare(`
+        SELECT CASE WHEN EXISTS (SELECT 1 FROM jobs WHERE id = ?1
+          AND json_extract(payload_json, '$.rerender_request_id') = ?2)
+          AND EXISTS (SELECT 1 FROM jobs WHERE id = ?3)
+          THEN json('group rerender source was not removed') ELSE 1 END AS verified
+      `).bind(normalized.id, requestId, sourceJobId),
+    ]),
     env.DB.prepare(`
       INSERT INTO job_events (job_id, event_type, created_at, details_json)
       SELECT ?1, 'rerender_submitted', ${NOW_SQL},
@@ -1686,13 +1757,17 @@ export async function rerenderJob(
   ]);
   if ((results[0]?.meta.changes ?? 0) > 0) {
     const row = await getJobRow(env, normalized.id);
-    return { created: true, row, payload: runtimePayload(row, []) };
+    return { created: true, row, payload: runtimePayload(row, []),
+      sourceDeleted: groupId !== null, groupId, groupMember: groupId !== null };
   }
   const raced = await priorRequest();
   if (raced) return replay(raced);
   const currentSource = await getJobRow(env, sourceJobId);
   if (currentSource.status !== "complete" || currentSource.revision !== expectedRevision) {
     throw new HttpError(409, "job_state_changed", "The source job changed before the rerender could be submitted.");
+  }
+  if (!await sourceMembershipIsCurrent()) {
+    throw new HttpError(409, "group_membership_changed", "The source job moved or its group was dissolved before submission. Refresh the group.");
   }
   const maximum = await env.DB.prepare(`
     SELECT MAX(version_owner.render_version) AS version FROM jobs AS version_owner
