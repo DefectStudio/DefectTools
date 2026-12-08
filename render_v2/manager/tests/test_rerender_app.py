@@ -52,6 +52,7 @@ class RerenderAppTests(unittest.TestCase):
                 app.dispatcher_client = Mock()
                 app.repository_path = Path(temporary)
                 job = SimpleNamespace(control_source="cloud", status="complete",
+                    job_id="completed-render-job",
                     queue_name="RenderComplete", job_data={"job_type": "unreal_movie_render_graph"})
                 # Exercise the actual menu state logic without displaying a popup.
                 app.job_tree = Mock()

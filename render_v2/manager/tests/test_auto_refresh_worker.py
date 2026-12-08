@@ -14,9 +14,52 @@ from portable_pipe_tools.render_farm.queue import (
     utc_now,
     write_json_atomic,
 )
+from portable_pipe_tools.render_farm.job_groups import JobGroup
 
 
 class AutoRefreshWorkerTests(unittest.TestCase):
+    def test_groups_and_start_generation_travel_with_background_snapshot(self) -> None:
+        state = {"generation": 4}
+        group = JobGroup("folder-1", "Nightly", ("job-1",), 1)
+
+        def load_groups():
+            state["generation"] = 5
+            return [group]
+
+        results = Queue()
+        worker = AutoRefreshWorker(
+            repository_path_provider=lambda: Path("repository"),
+            result_queue=results, interval_seconds=0.01,
+            snapshot_loader=lambda _: ([], []), groups_loader=load_groups,
+            generation_provider=lambda: state["generation"],
+        )
+        try:
+            worker.start()
+            result = results.get(timeout=1)
+        finally:
+            worker.stop()
+        self.assertEqual((group,), result.groups)
+        self.assertEqual(4, result.generation)
+        self.assertEqual(5, state["generation"])
+
+    def test_group_read_error_does_not_publish_a_partial_snapshot(self) -> None:
+        def unavailable():
+            raise ConnectionError("Shared folders unavailable")
+
+        results = Queue()
+        worker = AutoRefreshWorker(
+            repository_path_provider=lambda: Path("repository"),
+            result_queue=results, interval_seconds=0.01,
+            snapshot_loader=lambda _: ([], []), groups_loader=unavailable,
+        )
+        try:
+            worker.start()
+            result = results.get(timeout=1)
+        finally:
+            worker.stop()
+        self.assertIsInstance(result.error, ConnectionError)
+        self.assertIsNone(result.groups)
+
     def test_worker_scans_repository_after_interval(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             repository = Path(temporary_directory)

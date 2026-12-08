@@ -467,6 +467,45 @@ class DispatcherClient:
             raise DispatcherError("Job list response was invalid.")
         return jobs
 
+    def list_job_groups(self) -> list[dict[str, Any]]:
+        response = self._request("GET", "/api/v1/job-groups")
+        groups = response.get("groups")
+        if not isinstance(groups, list) or not all(isinstance(group, dict) for group in groups):
+            raise DispatcherError("Render job group list response was invalid.")
+        return groups
+
+    def create_job_group(
+        self, group_id: str, name: str, job_ids: list[str]
+    ) -> dict[str, Any]:
+        """The caller retains a stable group ID throughout request retries."""
+        if not group_id.strip():
+            raise ValueError("A stable group_id is required")
+        return self._request(
+            "POST", "/api/v1/job-groups",
+            body={"group_id": group_id, "name": name, "job_ids": job_ids},
+        )
+
+    def rename_job_group(
+        self, group_id: str, name: str, *, expected_revision: int
+    ) -> dict[str, Any]:
+        return self._request(
+            "PUT", f"/api/v1/job-groups/{quote(group_id, safe='')}",
+            body={"name": name, "expected_revision": expected_revision},
+        )
+
+    def delete_job_group(
+        self, group_id: str, *, expected_revision: int
+    ) -> dict[str, Any]:
+        return self._request(
+            "DELETE", f"/api/v1/job-groups/{quote(group_id, safe='')}",
+            body={"expected_revision": expected_revision},
+        )
+
+    def remove_jobs_from_groups(self, job_ids: list[str]) -> dict[str, Any]:
+        return self._request(
+            "POST", "/api/v1/job-groups/remove-jobs", body={"job_ids": job_ids}
+        )
+
     def get_job(self, job_id: str) -> dict[str, Any]:
         return self._request("GET", f"/api/v1/jobs/{quote(job_id, safe='')}")
 

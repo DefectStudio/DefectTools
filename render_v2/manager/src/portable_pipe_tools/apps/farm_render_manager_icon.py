@@ -27,6 +27,6 @@ def apply_farm_render_manager_icon(root: tk.Tk) -> tk.PhotoImage | None:
         root.iconbitmap(default=str(ICON_ICO_PATH))
     if not ICON_PNG_PATH.is_file():
         return None
-    icon_image = tk.PhotoImage(file=str(ICON_PNG_PATH))
+    icon_image = tk.PhotoImage(master=root, file=str(ICON_PNG_PATH))
     root.iconphoto(True, icon_image)
     return icon_image

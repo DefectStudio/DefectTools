@@ -29,9 +29,10 @@ import {
 } from "./jobs";
 import type { JsonRecord } from "./types";
 import { createProject, listProjects, updateProject } from "./projects";
+import { createJobGroup, dissolveJobGroup, listJobGroups, removeJobsFromGroups, renameJobGroup } from "./job-groups";
 
 const SERVICE_NAME = "defect-farm-api-v2";
-const SERVICE_VERSION = "0.10.0";
+const SERVICE_VERSION = "0.11.0";
 const API_ROOT = "/api/v1";
 
 function requestId(request: Request): string {
@@ -64,7 +65,7 @@ async function handleRequest(
         api_version: env.API_VERSION,
         environment: env.ENVIRONMENT,
         database: "connected",
-        features: { vram_plus_claims: true, job_controls: true, requeue_clears_blacklist: true, stale_worker_removal: true, next_version_rerender: true },
+        features: { vram_plus_claims: true, job_controls: true, requeue_clears_blacklist: true, stale_worker_removal: true, next_version_rerender: true, job_groups: true },
       },
       200,
       id,
@@ -96,6 +97,31 @@ async function handleRequest(
     requireRole(request, env, ["manager"]);
     const project = await updateProject(env, decodedPathSegment(projectPath[1] ?? ""), await readJsonObject(request));
     return jsonResponse({ ok: true, project }, 200, id);
+  }
+
+  if (path === `${API_ROOT}/job-groups` && request.method === "GET") {
+    requireRole(request, env, ["manager", "worker", "viewer"]);
+    return jsonResponse({ ok: true, groups: await listJobGroups(env) }, 200, id);
+  }
+  if (path === `${API_ROOT}/job-groups` && request.method === "POST") {
+    requireRole(request, env, ["manager"]);
+    const result = await createJobGroup(env, await readJsonObject(request));
+    return jsonResponse({ ok: true, ...result, idempotent_replay: !result.created }, result.created ? 201 : 200, id);
+  }
+  if (path === `${API_ROOT}/job-groups/remove-jobs` && request.method === "POST") {
+    requireRole(request, env, ["manager"]);
+    return jsonResponse({ ok: true, ...(await removeJobsFromGroups(env, await readJsonObject(request))) }, 200, id);
+  }
+  const groupPath = new RegExp(`^${API_ROOT}/job-groups/([^/]+)$`).exec(path);
+  if (groupPath && (request.method === "PUT" || request.method === "DELETE")) {
+    requireRole(request, env, ["manager"]);
+    const groupId = safeIdentifier(decodedPathSegment(groupPath[1] ?? ""), "group_id");
+    const body = await readJsonObject(request);
+    if (request.method === "PUT") {
+      return jsonResponse({ ok: true, group: await renameJobGroup(env, groupId, body) }, 200, id);
+    }
+    const result = await dissolveJobGroup(env, groupId, body);
+    return jsonResponse({ ok: true, ...result, idempotent_replay: !result.deleted }, 200, id);
   }
 
   if (request.method === "POST" && path === `${API_ROOT}/jobs`) {

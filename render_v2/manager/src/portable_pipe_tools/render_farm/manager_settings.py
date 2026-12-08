@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 
 from portable_pipe_tools.render_farm.auto_refresh_interval import (
@@ -109,6 +110,31 @@ def save_auto_refresh_interval_minutes(
     settings["schema_version"] = SETTINGS_SCHEMA_VERSION
     settings["auto_refresh_interval_minutes"] = minutes
 
+    create_directory_with_retry(path.parent, parents=True, exist_ok=True)
+    write_json_atomic(path, settings)
+    return path
+
+
+def load_saved_open_job_groups(settings_path: Path | None = None) -> set[str]:
+    """Expansion is a local view preference; membership lives in shared SQL."""
+    value = load_manager_settings(settings_path).get("open_job_groups")
+    if not isinstance(value, list):
+        return set()
+    return {item.strip() for item in value if isinstance(item, str) and item.strip()}
+
+
+def save_open_job_groups(
+    group_ids: Iterable[str], settings_path: Path | None = None
+) -> Path:
+    if isinstance(group_ids, (str, bytes)):
+        raise ValueError("Open group IDs must be a collection of strings")
+    identifiers = set(group_ids)
+    if any(not isinstance(identifier, str) or not identifier.strip() for identifier in identifiers):
+        raise ValueError("Open group IDs must be nonempty strings")
+    path = settings_path or get_default_manager_settings_path()
+    settings = load_manager_settings(path)
+    settings["schema_version"] = SETTINGS_SCHEMA_VERSION
+    settings["open_job_groups"] = sorted({identifier.strip() for identifier in identifiers})
     create_directory_with_retry(path.parent, parents=True, exist_ok=True)
     write_json_atomic(path, settings)
     return path

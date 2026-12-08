@@ -8,7 +8,7 @@ from pathlib import Path
 from queue import Empty, Queue
 from threading import Thread
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Any, Callable, Iterable
 
 from portable_pipe_tools.render_farm.auto_refresh_worker import (
@@ -38,6 +38,14 @@ from portable_pipe_tools.render_farm.get_all_render_jobs import (
     get_all_render_jobs,
 )
 from portable_pipe_tools.render_farm.get_render_log import get_render_log
+from portable_pipe_tools.render_farm.job_groups import (
+    JobGroup,
+    create_job_group,
+    dissolve_job_group,
+    get_job_groups,
+    remove_jobs_from_groups,
+    rename_job_group,
+)
 from portable_pipe_tools.render_farm.get_render_job_details import (
     get_render_job_details,
 )
@@ -46,9 +54,11 @@ from portable_pipe_tools.render_farm.manager_settings import (
     load_saved_auto_refresh_enabled,
     load_saved_auto_refresh_interval_minutes,
     load_saved_dropbox_folder,
+    load_saved_open_job_groups,
     save_auto_refresh_enabled,
     save_auto_refresh_interval_minutes,
     save_dropbox_folder,
+    save_open_job_groups,
 )
 from portable_pipe_tools.render_farm.manage_render_jobs import (
     clear_render_job_blacklist,
@@ -278,6 +288,13 @@ class FarmRenderManagerApp:
         self.repository_path: Path | None = None
         self.view_mode = JOBS_VIEW
         self.all_jobs: list[RenderJob] = []
+        self.all_job_groups: list[JobGroup] = []
+        self._groups_by_item: dict[str, JobGroup] = {}
+        self._open_job_groups = load_saved_open_job_groups(self.settings_path)
+        self._job_groups_generation = 0
+        self._group_busy = False
+        self._group_after_id: str | None = None
+        self._group_results: Queue[tuple[Any, Exception | None]] = Queue()
         self.all_workers: list[WorkerRecord] = []
         self._removed_worker_checkins: set[tuple[str, str]] = set()
         self.job_sort_column: str | None = None
@@ -297,6 +314,8 @@ class FarmRenderManagerApp:
             result_queue=self._auto_refresh_results,
             interval_seconds=refresh_interval_minutes * 60,
             snapshot_loader=self._load_manager_snapshot,
+            groups_loader=self._load_shared_job_groups,
+            generation_provider=lambda: self._job_groups_generation,
         )
 
         self._configure_styles()
@@ -744,6 +763,20 @@ class FarmRenderManagerApp:
             selectmode="extended",
         )
         self._configure_status_tags(self.job_tree)
+        self.job_tree.configure(
+            show="tree headings",
+            displaycolumns=tuple(column.key for column in JOB_COLUMNS[1:]),
+        )
+        self.job_tree.heading(
+            "#0", text="Job Name", anchor="w",
+            command=lambda: self._queue_job_sort("job_name"),
+        )
+        self.job_tree.column("#0", width=220, minwidth=130, stretch=False)
+        self.job_tree.tag_configure("job_group", foreground="#e5c477")
+        self._job_folder_image = tk.PhotoImage(master=self.root, width=16, height=14)
+        self._job_folder_image.put("#9b763e", to=(1, 3, 15, 13))
+        self._job_folder_image.put("#c89b51", to=(2, 1, 8, 5))
+        self._job_folder_image.put("#dab16c", to=(2, 5, 15, 12))
         for column in JOB_COLUMNS:
             self.job_tree.heading(
                 column.key,
@@ -753,6 +786,8 @@ class FarmRenderManagerApp:
         self.job_tree.bind("<Button-3>", self._show_job_context_menu)
         self.job_tree.bind("<Delete>", self._on_delete_key)
         self.job_tree.bind("<Control-a>", self._select_all_jobs)
+        self.job_tree.bind("<<TreeviewOpen>>", self._on_job_group_opened)
+        self.job_tree.bind("<<TreeviewClose>>", self._on_job_group_closed)
 
         self.job_context_menu = tk.Menu(
             self.root,
@@ -780,6 +815,15 @@ class FarmRenderManagerApp:
         self._rerender_job_menu_index = int(self.job_context_menu.index("end"))
         self.job_context_menu.add_separator()
         self.job_context_menu.add_command(
+            label="Group Render Jobs", command=self._group_selected_jobs,
+        )
+        self._group_jobs_menu_index = int(self.job_context_menu.index("end"))
+        self.job_context_menu.add_command(
+            label="Remove from Group", command=self._remove_selected_jobs_from_groups,
+        )
+        self._remove_from_group_menu_index = int(self.job_context_menu.index("end"))
+        self.job_context_menu.add_separator()
+        self.job_context_menu.add_command(
             label="Recover Stalled Job",
             command=self._recover_selected_stalled_jobs,
         )
@@ -802,6 +846,12 @@ class FarmRenderManagerApp:
             accelerator="Del",
             command=self._delete_selected_jobs,
         )
+        self.group_context_menu = tk.Menu(
+            self.root, tearoff=False, background="#303236", foreground=TEXT_COLOR,
+            activebackground=SELECTION_COLOR, activeforeground="#ffffff",
+        )
+        self.group_context_menu.add_command(label="Rename Group...", command=self._rename_selected_group)
+        self.group_context_menu.add_command(label="Ungroup Render Jobs", command=self._dissolve_selected_group)
 
     def _build_worker_list(self, parent: ttk.Frame) -> None:
         self.worker_tree = self._create_tree(
@@ -1113,6 +1163,7 @@ class FarmRenderManagerApp:
         try:
             self._update_project_choices()
             jobs, workers = self._load_manager_snapshot(self.repository_path)
+            groups = self._load_shared_job_groups()
         except Exception as error:
             self.status_var.set(f"Could not load render jobs: {error}")
             messagebox.showerror(
@@ -1124,6 +1175,8 @@ class FarmRenderManagerApp:
 
         self.all_jobs = jobs
         self.all_workers = workers
+        self.all_job_groups = groups
+        self._job_groups_generation += 1
         self._apply_project_filter(selected_job_keys, selected_worker_keys)
         unreadable_count = sum(job.load_error is not None for job in jobs)
         warning = (
@@ -1138,6 +1191,10 @@ class FarmRenderManagerApp:
             f"Last update: {datetime.now().astimezone().strftime('%H:%M:%S')}"
         )
         return True
+
+    def _load_shared_job_groups(self) -> list[JobGroup]:
+        dispatcher = getattr(self, "dispatcher_read_client", None)
+        return get_job_groups(dispatcher) if dispatcher is not None else []
 
     def _load_manager_snapshot(
         self,
@@ -1306,6 +1363,10 @@ class FarmRenderManagerApp:
                 continue
             if self.repository_path != result.repository_path:
                 continue
+            if self._group_busy:
+                continue
+            if result.generation is not None and result.generation != self._job_groups_generation:
+                continue
             if result.error is not None:
                 self.status_var.set(f"Auto-refresh failed: {result.error}")
                 continue
@@ -1328,6 +1389,8 @@ class FarmRenderManagerApp:
             workers = list(result.workers)
             self.all_jobs = jobs
             self.all_workers = workers
+            if result.groups is not None:
+                self.all_job_groups = list(result.groups)
             try:
                 self._update_project_choices()
             except (OSError, ValueError) as error:
@@ -1410,15 +1473,28 @@ class FarmRenderManagerApp:
             if column.key == self.job_sort_column:
                 marker = " \u25bc" if self.job_sort_descending else " \u25b2"
             self.job_tree.heading(column.key, text=f"{column.heading}{marker}")
+            if column.key == "job_name":
+                self.job_tree.heading("#0", text=f"{column.heading}{marker}")
 
     def set_jobs(
         self,
         jobs: Iterable[RenderJob],
         selected_job_keys: tuple[JobSelectionKey, ...] = (),
     ) -> None:
-        """Replace the visible rows with RenderJob objects."""
+        """Render shared folders and their jobs, preserving this view's state."""
+        selected_group_ids = {
+            self._groups_by_item[item].group_id
+            for item in self.job_tree.selection() if item in self._groups_by_item
+        }
+        for item, group in self._groups_by_item.items():
+            if self.job_tree.item(item, "open"):
+                self._open_job_groups.add(group.group_id)
+            else:
+                self._open_job_groups.discard(group.group_id)
+        previous_yview = self.job_tree.yview()
         self.job_tree.delete(*self.job_tree.get_children())
         self._jobs_by_item.clear()
+        self._groups_by_item.clear()
         self.details_title_var.set("Job Details - No Job Selected")
         self.set_job_details(None)
         self.log_text.configure(state="normal")
@@ -1427,6 +1503,23 @@ class FarmRenderManagerApp:
         self.log_source_var.set("Waiting for selection")
         job_list = list(jobs)
         items_by_job_key: dict[JobSelectionKey, str] = {}
+        visible_ids = {job.job_id for job in job_list if job.control_source == "cloud"}
+        group_for_job: dict[str, str] = {}
+        groups = sorted(self.all_job_groups, key=lambda group: (group.name.casefold(), group.group_id),
+                        reverse=self.job_sort_column == "job_name" and self.job_sort_descending)
+        for group in groups:
+            members = visible_ids.intersection(group.job_ids)
+            if not members and self.project_var.get() != PROJECT_CHOICES[0]:
+                continue
+            item = self.job_tree.insert(
+                "", "end", iid=f"group:{group.group_id}", text=group.name,
+                image=self._job_folder_image,
+                values=(group.name, "", "", f"{len(members)} jobs", "", "", "", "", ""),
+                open=group.group_id in self._open_job_groups, tags=("job_group",),
+            )
+            self._groups_by_item[item] = group
+            for job_id in members:
+                group_for_job[job_id] = item
 
         for job in job_list:
             worker = job.worker if job.status.casefold() == "rendering" else ""
@@ -1448,8 +1541,9 @@ class FarmRenderManagerApp:
             )
             tag = self._status_tag(job.status)
             item_id = self.job_tree.insert(
-                "",
+                group_for_job.get(job.job_id, "") if job.control_source == "cloud" else "",
                 "end",
+                text=job.job_name,
                 values=values,
                 tags=(tag,) if tag else (),
             )
@@ -1461,12 +1555,46 @@ class FarmRenderManagerApp:
             items_by_job_key[key]
             for key in selected_job_keys
             if key in items_by_job_key
+            and self._job_item_is_visible(items_by_job_key[key])
         ]
+        restored_items.extend(
+            item for item, group in self._groups_by_item.items()
+            if group.group_id in selected_group_ids
+        )
         if restored_items:
             self.job_tree.selection_set(restored_items)
             self.job_tree.focus(restored_items[0])
-            self.job_tree.see(restored_items[0])
             self._on_job_selected(None)
+        if previous_yview:
+            self.job_tree.yview_moveto(previous_yview[0])
+
+    def _job_item_is_visible(self, item: str) -> bool:
+        parent = self.job_tree.parent(item)
+        return not parent or parent not in self._groups_by_item or bool(self.job_tree.item(parent, "open"))
+
+    def _save_job_group_view(self) -> None:
+        try:
+            save_open_job_groups(self._open_job_groups, self.settings_path)
+        except (OSError, ValueError) as error:
+            self.status_var.set(f"Could not remember expanded folders: {error}")
+
+    def _on_job_group_opened(self, _event: tk.Event[tk.Misc] | None = None) -> None:
+        group = self._groups_by_item.get(self.job_tree.focus())
+        if group is not None:
+            self._open_job_groups.add(group.group_id)
+            self._save_job_group_view()
+
+    def _on_job_group_closed(self, _event: tk.Event[tk.Misc] | None = None) -> None:
+        item = self.job_tree.focus()
+        group = self._groups_by_item.get(item)
+        if group is not None:
+            self._open_job_groups.discard(group.group_id)
+            children = self.job_tree.get_children(item)
+            selected_children = set(children).intersection(self.job_tree.selection())
+            if selected_children:
+                self.job_tree.selection_remove(*selected_children)
+                self.job_tree.selection_add(item)
+            self._save_job_group_view()
 
     def set_workers(
         self,
@@ -1705,10 +1833,21 @@ class FarmRenderManagerApp:
         selection = self.job_tree.selection()
         if not selection:
             return
-
-        job = self._jobs_by_item.get(selection[0])
+        selected_jobs = self._selected_jobs()
+        job = selected_jobs[0] if selected_jobs else None
         if job is None:
+            group = self._groups_by_item.get(selection[0])
+            if group is not None:
+                self.details_title_var.set(f"Group - {group.name}")
+                self.set_job_details(None)
+                for name, value in (("Group Name", group.name), ("Render Jobs", len(group.job_ids)),
+                                    ("Shared", "All Managers")):
+                    self.job_detail_tree.insert("", "end", text=name, values=(value,))
+                self.detail_count_var.set("3 properties")
+                self._set_log_text("", f"{group.name} ({len(group.job_ids)} jobs)")
+                self.status_var.set(f"Selected group: {group.name}")
             return
+        job_item = next(item for item in selection if self._jobs_by_item.get(item) is job)
         dispatcher_read_client = getattr(
             self,
             "dispatcher_read_client",
@@ -1726,9 +1865,9 @@ class FarmRenderManagerApp:
                     f"Could not load complete D1 details for {job.job_name}: {error}"
                 )
             else:
-                self._jobs_by_item[selection[0]] = job
+                self._jobs_by_item[job_item] = job
         name = job.job_name or "Unnamed Job"
-        selection_count = len(selection)
+        selection_count = len(selected_jobs)
         suffix = f" (+{selection_count - 1} selected)" if selection_count > 1 else ""
         self.details_title_var.set(f"Job Details - {name}{suffix}")
         self.set_job_details(job)
@@ -1755,6 +1894,19 @@ class FarmRenderManagerApp:
         if row_id not in self.job_tree.selection():
             self.job_tree.selection_set(row_id)
         self.job_tree.focus(row_id)
+        if row_id in self._groups_by_item:
+            can_edit = (
+                len(self.job_tree.selection()) == 1
+                and getattr(self, "dispatcher_client", None) is not None
+                and not self._group_busy
+            )
+            for index in (0, 1):
+                self.group_context_menu.entryconfigure(index, state="normal" if can_edit else "disabled")
+            try:
+                self.group_context_menu.tk_popup(event.x_root, event.y_root)
+            finally:
+                self.group_context_menu.grab_release()
+            return "break"
         selected_jobs = self._selected_jobs()
         can_control = (
             bool(selected_jobs)
@@ -1809,6 +1961,18 @@ class FarmRenderManagerApp:
                 bool(job.job_data.get(BLACKLISTED_WORKERS_FIELD))
                 for job in selected_jobs
             )
+        )
+        only_jobs = len(selected_jobs) == len(self.job_tree.selection())
+        self.job_context_menu.entryconfigure(
+            self._group_jobs_menu_index,
+            state="normal" if can_control and only_jobs and len(selected_jobs) >= 2
+            and not self._group_busy else "disabled",
+        )
+        grouped_ids = {job_id for group in self.all_job_groups for job_id in group.job_ids}
+        self.job_context_menu.entryconfigure(
+            self._remove_from_group_menu_index,
+            state="normal" if can_control and only_jobs and not self._group_busy
+            and any(job.job_id in grouped_ids for job in selected_jobs) else "disabled",
         )
         self.job_context_menu.entryconfigure(
             self._recover_stalled_job_menu_index,
@@ -2011,7 +2175,7 @@ class FarmRenderManagerApp:
     ) -> str:
         if self.view_mode == WORKERS_VIEW:
             return "break"
-        items = self.job_tree.get_children()
+        items = [item for item in self._jobs_by_item if self._job_item_is_visible(item)]
         if items:
             self.job_tree.selection_set(items)
             self.job_tree.focus(items[0])
@@ -2128,6 +2292,7 @@ class FarmRenderManagerApp:
             job
             for item_id in self.job_tree.selection()
             if (job := self._jobs_by_item.get(item_id)) is not None
+            and (not getattr(self, "_groups_by_item", None) or self._job_item_is_visible(item_id))
         ]
 
     def _stop_selected_jobs(self) -> None:
@@ -2294,6 +2459,115 @@ class FarmRenderManagerApp:
 
         suffix = "job" if changed_count == 1 else "jobs"
         self.status_var.set(f"Cleared the black list for {changed_count} render {suffix}")
+
+    def _group_selected_jobs(self) -> None:
+        if self._group_busy:
+            return
+        jobs = self._selected_jobs()
+        dispatcher = self.dispatcher_client
+        if (dispatcher is None or len(jobs) < 2
+                or len(jobs) != len(self.job_tree.selection())
+                or any(job.control_source != "cloud" for job in jobs)):
+            return
+        # Capture the IDs before the modal's nested event loop can refresh rows.
+        job_ids = tuple(job.job_id for job in jobs)
+        name = simpledialog.askstring("Group Render Jobs", "Group name:", parent=self.root)
+        if name is None:
+            return
+        self.status_var.set("Creating shared render job group...")
+        self._run_group_task(
+            lambda: create_job_group(dispatcher, name, job_ids), self._job_group_created
+        )
+
+    def _selected_group(self) -> JobGroup | None:
+        selection = self.job_tree.selection()
+        return self._groups_by_item.get(selection[0]) if len(selection) == 1 else None
+
+    def _rename_selected_group(self) -> None:
+        group, dispatcher = self._selected_group(), self.dispatcher_client
+        if group is None or dispatcher is None or self._group_busy:
+            return
+        name = simpledialog.askstring(
+            "Rename Group", "Group name:", initialvalue=group.name, parent=self.root
+        )
+        if name is None or name.strip() == group.name:
+            return
+        self.status_var.set(f"Renaming group {group.name}...")
+        self._run_group_task(
+            lambda: rename_job_group(dispatcher, group, name),
+            lambda updated: self._job_group_changed(f"Renamed group to {updated.name}"),
+        )
+
+    def _dissolve_selected_group(self) -> None:
+        group, dispatcher = self._selected_group(), self.dispatcher_client
+        if group is None or dispatcher is None or self._group_busy:
+            return
+        self.status_var.set(f"Ungrouping {group.name}...")
+        self._run_group_task(
+            lambda: dissolve_job_group(dispatcher, group),
+            lambda _: self._job_group_changed(f"Ungrouped {group.name}; render jobs preserved"),
+        )
+
+    def _remove_selected_jobs_from_groups(self) -> None:
+        jobs, dispatcher = self._selected_jobs(), self.dispatcher_client
+        if not jobs or dispatcher is None or self._group_busy:
+            return
+        if any(job.control_source != "cloud" for job in jobs):
+            return
+        job_ids = tuple(job.job_id for job in jobs)
+        self.status_var.set("Removing selected jobs from their groups...")
+        self._run_group_task(
+            lambda: remove_jobs_from_groups(dispatcher, job_ids),
+            lambda _: self._job_group_changed(f"Removed {len(job_ids)} jobs from their groups"),
+        )
+
+    def _run_group_task(self, operation: Callable[[], Any], on_success: Callable[[Any], None]) -> None:
+        self._group_busy = True
+
+        def run() -> None:
+            try:
+                self._group_results.put((operation(), None))
+            except Exception as error:
+                self._group_results.put((None, error))
+
+        Thread(target=run, name="FarmRenderManagerGroups", daemon=True).start()
+        self._group_after_id = self.root.after(100, lambda: self._poll_group_result(on_success))
+
+    def _poll_group_result(self, on_success: Callable[[Any], None]) -> None:
+        self._group_after_id = None
+        if self._closing:
+            return
+        try:
+            result, error = self._group_results.get_nowait()
+        except Empty:
+            self._group_after_id = self.root.after(100, lambda: self._poll_group_result(on_success))
+            return
+        # An older background snapshot must never undo a just-saved folder edit.
+        self._job_groups_generation += 1
+        try:
+            if error is not None:
+                self.status_var.set(f"Could not update render job groups: {error}")
+                messagebox.showerror("Render Job Groups", str(error), parent=self.root)
+            else:
+                on_success(result)
+        finally:
+            self._group_busy = False
+
+    def _job_group_created(self, group: JobGroup) -> None:
+        self._open_job_groups.discard(group.group_id)
+        self._save_job_group_view()
+        self._refresh_jobs()
+        item = f"group:{group.group_id}"
+        if item in self._groups_by_item:
+            self.job_tree.selection_set(item)
+            self.job_tree.focus(item)
+            self.job_tree.see(item)
+            self._on_job_selected(None)
+        self.status_var.set(f"Created shared group {group.name} with {len(group.job_ids)} jobs")
+
+    def _job_group_changed(self, message: str) -> None:
+        self._refresh_jobs()
+        self.status_var.set(message)
 
     def _rerender_selected_job(self) -> None:
         if self._rerender_busy:
@@ -2559,6 +2833,9 @@ class FarmRenderManagerApp:
         if self._rerender_after_id is not None:
             self.root.after_cancel(self._rerender_after_id)
             self._rerender_after_id = None
+        if self._group_after_id is not None:
+            self.root.after_cancel(self._group_after_id)
+            self._group_after_id = None
         self.auto_refresh_worker.stop()
         self.root.destroy()
 

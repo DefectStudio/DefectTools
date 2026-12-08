@@ -105,8 +105,16 @@ class SameShotRenderVersionTests(unittest.TestCase):
         app = FarmRenderManagerApp.__new__(FarmRenderManagerApp)
         app.job_tree = Mock()
         app.job_tree.get_children.return_value = ()
+        app.job_tree.selection.return_value = ()
+        app.job_tree.yview.return_value = (0.0, 1.0)
+        app.job_tree.parent.return_value = ""
         app.job_tree.insert.side_effect = ("row-v010", "row-v011")
         app._jobs_by_item = {}
+        app._groups_by_item = {}
+        app.all_job_groups = []
+        app._open_job_groups = set()
+        app.job_sort_column = None
+        app.job_sort_descending = False
         app.details_title_var = Mock()
         app.set_job_details = Mock()
         app.log_text = Mock()

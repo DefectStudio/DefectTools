@@ -193,3 +193,39 @@ The D1 binding is named `DB` and targets `defect-farm-v2-production` in that
 production configuration. Keep `SUBMIT_TOKEN`, `WORKER_TOKEN`, `MANAGER_TOKEN`,
 and `VIEWER_TOKEN` as encrypted Worker secrets. This rollout does not rotate
 credentials or change V1 resources.
+
+## Shared render job folders
+
+Apply `0005_job_groups.sql` to **defect-farm-v2-production** using only
+`wrangler.production.jsonc` before deploying service `0.11.0` or newer. This
+additive migration creates organizational tables only; render job payloads,
+status, leases, queue order and outputs are unaffected. Existing workers need
+no change. `GET /health` advertises `features.job_groups: true`.
+
+- `GET /api/v1/job-groups` returns `groups`, each containing `group_id`, `name`,
+  `job_ids`, `revision`, `created_utc` and `updated_utc`. Managers, viewers and
+  workers can read this shared organization.
+- Manager-only `POST /api/v1/job-groups` accepts `group_id` (a new stable UUID),
+  `name` (trimmed, 1–120 characters), and `job_ids` (1–5000 existing IDs).
+  Each job belongs to at most one folder. Creating a folder moves its selected
+  jobs from previous folders atomically and supports jobs from multiple projects.
+  Any missing job rejects the entire operation. Repeat the same group ID and
+  original request to recover a lost response without reclaiming jobs moved
+  elsewhere in the meantime. Success returns `group`, `created`, and
+  `idempotent_replay`.
+- Manager-only `PUT /api/v1/job-groups/{group_id}` accepts `name` and
+  `expected_revision` to rename a folder; stale edits return `409 group_changed`.
+- Manager-only `POST /api/v1/job-groups/remove-jobs` accepts `job_ids` and returns
+  `removed_count`. It removes folder memberships while preserving every job.
+- Manager-only `DELETE /api/v1/job-groups/{group_id}` accepts
+  `expected_revision` and dissolves that folder. It never deletes render jobs.
+  A repeated delete succeeds with `deleted: false`. Dissolved group IDs are
+  retained as internal tombstones so a delayed create retry cannot resurrect a
+  folder that another Manager deliberately dissolved.
+
+Membership edits advance affected group revisions. Expansion/collapse is a
+local view preference; grouping and names are shared. Deleting an actual render
+job automatically clears its folder membership through its foreign key.
+Run `npm run test:job-groups` for the isolated Miniflare/D1 suite. Set
+`DEFECT_FARM_TEST_CACHE` under `E:\AICache`, and optionally
+`DEFECT_FARM_TEST_RUNTIME` to the separate dependency installation directory.

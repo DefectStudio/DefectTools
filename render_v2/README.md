@@ -52,6 +52,16 @@ Workers also need the accompanying source update, which their normal idle
 auto-update installs. It refreshes rerender frame-count validation from the
 latest sequence so a changed shot duration does not falsely fail EXR completion.
 
+Select two or more jobs in the **Jobs** view, right-click any highlighted row,
+and choose **Group Render Jobs**. Enter a folder name and press Enter or OK.
+The shared folder starts collapsed; its triangle expands or collapses the jobs.
+Names and membership are shared across Managers, while each computer remembers
+its own expanded folders. Refresh picks up changes made in another Manager.
+Right-click a folder to **Rename Group...** or **Ungroup Render Jobs**; selected
+jobs can also **Remove from Group**. These actions preserve the render jobs.
+Render controls act on selected visible jobs, never a folder's hidden contents;
+Ctrl+A includes the jobs in expanded folders and skips collapsed folders.
+
 V1 production resources and credentials are not shared with V2. Machine settings,
 local databases, virtual environments, build outputs, and downloaded projects
 were not imported. Reconfigure preferences for these new app locations.

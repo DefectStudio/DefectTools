@@ -16,6 +16,7 @@
     "test:job-controls": "node scripts/test-job-controls.mjs",
     "test:worker-removal": "node scripts/test-worker-removal.mjs",
     "test:rerender": "node scripts/test-rerender.mjs",
+    "test:job-groups": "node scripts/test-job-groups.mjs",
     "types": "wrangler types",
     "types:check": "wrangler types --check"
   },
