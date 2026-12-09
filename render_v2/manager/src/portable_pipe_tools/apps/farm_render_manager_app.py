@@ -159,7 +159,7 @@ WORKERS_VIEW = "workers"
 SCHEDULES_VIEW = "schedules"
 SCHEDULE_COLUMNS = (
     ListColumn("group", "Render Group", 190, stretch=True),
-    ListColumn("status", "Schedule", 100),
+    ListColumn("status", "Schedule / Status", 105),
     ListColumn("time", "Time (Pacific)", 95),
     ListColumn("days", "Days", 170),
     ListColumn("next", "Next Submission (Pacific)", 175),
@@ -746,11 +746,16 @@ class FarmRenderManagerApp:
             self._on_auto_refresh_interval_selected,
         )
 
+        self.jobs_view_button = ttk.Button(
+            toolbar, text="Jobs", style="Deadline.TButton",
+            command=lambda: self._set_list_view(JOBS_VIEW),
+        )
+        self.jobs_view_button.grid(row=0, column=8, sticky="e", padx=(8, 0))
         self.schedule_toggle_button = ttk.Button(
             toolbar, text="Schedule", style="Deadline.TButton",
             command=self._toggle_schedule_view,
         )
-        self.schedule_toggle_button.grid(row=0, column=8, sticky="e", padx=(8, 0))
+        self.schedule_toggle_button.grid(row=0, column=9, sticky="e", padx=(8, 0))
         self.view_toggle_button = ttk.Button(
             toolbar,
             text="Workers",
@@ -759,7 +764,7 @@ class FarmRenderManagerApp:
         )
         self.view_toggle_button.grid(
             row=0,
-            column=9,
+            column=10,
             sticky="e",
             padx=(8, 12),
         )
@@ -769,7 +774,7 @@ class FarmRenderManagerApp:
             textvariable=self.repository_status_var,
             style="RepositoryDisconnected.TLabel",
         )
-        self.repository_status_label.grid(row=0, column=10, sticky="e")
+        self.repository_status_label.grid(row=0, column=11, sticky="e")
 
     def _create_panel(
         self,
@@ -923,7 +928,16 @@ class FarmRenderManagerApp:
 
     def _build_schedule_list(self, parent: ttk.Frame) -> None:
         self.schedule_tree = self._create_tree(parent, SCHEDULE_COLUMNS, selectmode="browse")
+        self.schedule_tree.configure(
+            show="tree headings",
+            displaycolumns=tuple(column.key for column in SCHEDULE_COLUMNS[1:]),
+        )
+        self.schedule_tree.heading("#0", text="Render Group / Shot", anchor="w")
+        self.schedule_tree.column("#0", width=230, minwidth=150, stretch=True)
+        self._configure_status_tags(self.schedule_tree)
+        self.schedule_tree.tag_configure("job_group", foreground="#e5c477")
         self.schedule_tree.bind("<<TreeviewSelect>>", self._on_schedule_selected)
+        self.schedule_tree.bind("<<TreeviewClose>>", self._on_schedule_group_closed)
 
     def _build_schedule_editor(self, parent: ttk.Frame) -> None:
         frame = self.schedule_editor_frame = ttk.Frame(parent, style="Panel.TFrame", padding=16)
@@ -1024,14 +1038,17 @@ class FarmRenderManagerApp:
     def _set_schedules(self, schedules: Iterable[RenderSchedule]) -> None:
         schedules = list(schedules)
         selected = self.schedule_tree.selection()
+        selected_item = selected[0] if selected else None
         saved_ids = {schedule.schedule_id for schedule in self.all_schedules}
         self._schedule_editor_drafts = {
             identifier: draft for identifier, draft in self._schedule_editor_drafts.items() if identifier in saved_ids
         }
         if self._schedule_last_selected_id not in saved_ids:
             self._schedule_last_selected_id = None
-        selected_id = selected[0] if selected else self._schedule_last_selected_id
+        selected_id = self._selected_schedule_id() if selected else self._schedule_last_selected_id
         visible_ids = {schedule.schedule_id for schedule in schedules}
+        groups = {group.group_id: group for group in self.all_job_groups}
+        jobs = {job.job_id: job for job in self.all_jobs if job.control_source == "cloud"}
         for item in self.schedule_tree.get_children():
             if item not in visible_ids:
                 self.schedule_tree.delete(item)
@@ -1042,22 +1059,61 @@ class FarmRenderManagerApp:
                       format_pacific_timestamp(schedule.next_run_utc),
                       format_pacific_timestamp(schedule.last_rendered_utc))
             if self.schedule_tree.exists(schedule.schedule_id):
-                self.schedule_tree.item(schedule.schedule_id, values=values)
+                self.schedule_tree.item(schedule.schedule_id, text=schedule.group_name, values=values)
                 self.schedule_tree.move(schedule.schedule_id, "", index)
             else:
-                self.schedule_tree.insert("", "end", iid=schedule.schedule_id, values=values)
+                self.schedule_tree.insert(
+                    "", "end", iid=schedule.schedule_id, text=schedule.group_name,
+                    image=self._job_folder_image, values=values, open=False, tags=("job_group",),
+                )
+            group = groups.get(schedule.group_id)
+            member_ids = sorted(group.job_ids if group else (),
+                                key=lambda job_id: (jobs[job_id].job_name.casefold() if job_id in jobs else job_id.casefold(), job_id))
+            children = set()
+            for position, job_id in enumerate(member_ids):
+                job = jobs.get(job_id)
+                item_id = f"schedule-job:{schedule.schedule_id}:{job_id}"
+                children.add(item_id)
+                name = job.job_name if job else job_id
+                child_values = (name, job.status.title() if job else "Unavailable", "", "", "",
+                                format_pacific_timestamp(job.render_finished_utc) if job else "--")
+                tag = self._status_tag(job.status) if job else "stale"
+                if self.schedule_tree.exists(item_id):
+                    self.schedule_tree.item(item_id, text=name, values=child_values, tags=(tag,))
+                    self.schedule_tree.move(item_id, schedule.schedule_id, position)
+                else:
+                    self.schedule_tree.insert(schedule.schedule_id, "end", iid=item_id,
+                                              text=name, values=child_values, tags=(tag,))
+            for item_id in self.schedule_tree.get_children(schedule.schedule_id):
+                if item_id not in children:
+                    self.schedule_tree.delete(item_id)
         self.list_count_var.set(f"{len(schedules)} groups  |  Shared across Managers")
         self.summary_var.set(f"Scheduled groups: {len(schedules)}    Active: {sum(s.enabled for s in schedules)}"
                              "    Timezone: Pacific (PST/PDT)")
-        if selected_id in visible_ids and self.schedule_tree.selection() != (selected_id,):
-            self.schedule_tree.selection_set(selected_id)
+        if selected_id in visible_ids:
+            restored = selected_item if selected_item and self.schedule_tree.exists(selected_item) else selected_id
+            if self.schedule_tree.selection() != (restored,):
+                self.schedule_tree.selection_set(restored)
         self._on_schedule_selected()
+
+    def _selected_schedule_id(self) -> str | None:
+        selected = self.schedule_tree.selection()
+        if not selected:
+            return None
+        item = selected[0]
+        return self.schedule_tree.parent(item) or item
+
+    def _on_schedule_group_closed(self, _event: Any = None) -> None:
+        item = self.schedule_tree.focus()
+        selected = self.schedule_tree.selection()
+        if selected and self.schedule_tree.parent(selected[0]) == item:
+            self.schedule_tree.selection_set(item)
 
     def _on_schedule_selected(self, _event: Any = None) -> None:
         if self.view_mode != SCHEDULES_VIEW:
             return
-        selected = self.schedule_tree.selection()
-        schedule = next((s for s in self.all_schedules if selected and s.schedule_id == selected[0]), None)
+        selected_id = self._selected_schedule_id()
+        schedule = next((s for s in self.all_schedules if s.schedule_id == selected_id), None)
         if schedule is not None:
             self._schedule_last_selected_id = schedule.schedule_id
         self._set_schedule_editor(schedule)
@@ -1076,8 +1132,7 @@ class FarmRenderManagerApp:
         schedule_id = schedule.schedule_id
         self._schedule_history_request_id = schedule_id
         def loaded(runs: list[ScheduleRun]) -> None:
-            selected = self.schedule_tree.selection()
-            if self.view_mode == SCHEDULES_VIEW and selected and selected[0] == schedule_id:
+            if self.view_mode == SCHEDULES_VIEW and self._selected_schedule_id() == schedule_id:
                 self._show_schedule_history(runs)
         self._run_schedule_task("Load schedule history", lambda: get_schedule_runs(
             self.dispatcher_read_client, schedule_id), loaded, mutation=False)
@@ -1183,9 +1238,8 @@ class FarmRenderManagerApp:
             if title.startswith("history:"):
                 self._schedule_history_busy = False
                 requested_id = title.removeprefix("history:")
-                selected = self.schedule_tree.selection()
                 if error is not None:
-                    if self.view_mode == SCHEDULES_VIEW and selected and selected[0] == requested_id:
+                    if self.view_mode == SCHEDULES_VIEW and self._selected_schedule_id() == requested_id:
                         self._set_log_text(f"Could not load schedule history:\n{error}", "Schedule history unavailable")
                 else:
                     on_success(result)
@@ -1399,16 +1453,21 @@ class FarmRenderManagerApp:
         ).grid(row=0, column=2, sticky="e")
 
     def _toggle_list_view(self) -> None:
-        self._set_list_view(JOBS_VIEW if self.view_mode == WORKERS_VIEW else WORKERS_VIEW)
+        self._set_list_view(WORKERS_VIEW)
 
     def _toggle_schedule_view(self) -> None:
-        self._set_list_view(JOBS_VIEW if self.view_mode == SCHEDULES_VIEW else SCHEDULES_VIEW)
+        self._set_list_view(SCHEDULES_VIEW)
 
     def _set_list_view(self, mode: str) -> None:
+        entering_schedule = mode == SCHEDULES_VIEW and self.view_mode != SCHEDULES_VIEW
         self.view_mode = mode
-        self.view_toggle_button.configure(text="Jobs" if mode == WORKERS_VIEW else "Workers")
-        self.schedule_toggle_button.configure(text="Jobs" if mode == SCHEDULES_VIEW else "Schedule")
         if mode == SCHEDULES_VIEW:
+            if entering_schedule:
+                selected_id = self._selected_schedule_id()
+                for item in self.schedule_tree.get_children():
+                    self.schedule_tree.item(item, open=False)
+                if selected_id is not None:
+                    self.schedule_tree.selection_set(selected_id)
             self.schedule_list_frame.tkraise()
             self.schedule_editor_frame.tkraise()
             self.list_title_var.set("Scheduled Render Groups")

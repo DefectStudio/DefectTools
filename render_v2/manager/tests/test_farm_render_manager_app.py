@@ -499,7 +499,7 @@ class FarmRenderManagerAppTests(unittest.TestCase):
 
                 app._toggle_list_view()
 
-                self.assertEqual("Jobs", app.view_toggle_button.cget("text"))
+                self.assertEqual("Workers", app.view_toggle_button.cget("text"))
                 self.assertEqual("Workers", app.list_title_var.get())
                 worker_items = app.worker_tree.get_children()
                 self.assertEqual(1, len(worker_items))
@@ -536,7 +536,7 @@ class FarmRenderManagerAppTests(unittest.TestCase):
                     app.worker_tree.set(refreshed_item, "status"),
                 )
 
-                app._toggle_list_view()
+                app.jobs_view_button.invoke()
                 self.assertEqual("Workers", app.view_toggle_button.cget("text"))
                 self.assertEqual("Jobs", app.list_title_var.get())
             finally:

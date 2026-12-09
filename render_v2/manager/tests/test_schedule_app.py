@@ -78,18 +78,26 @@ class ScheduleAppTests(unittest.TestCase):
         return next(index for index in range(int(menu.index("end")) + 1)
                     if menu.type(index) == "command" and menu.entrycget(index, "label") == ACTION)
 
-    def test_schedule_button_sits_to_left_of_workers_and_switches_views(self):
+    def test_permanent_jobs_schedule_workers_buttons_switch_to_their_named_views(self):
+        self.assertLess(self.app.jobs_view_button.grid_info()["column"],
+                        self.app.schedule_toggle_button.grid_info()["column"])
         self.assertLess(self.app.schedule_toggle_button.grid_info()["column"],
                         self.app.view_toggle_button.grid_info()["column"])
-        self.app._toggle_schedule_view()
-        self.assertEqual(SCHEDULES_VIEW, self.app.view_mode)
-        self.assertEqual("Scheduled Render Groups", self.app.list_title_var.get())
-        self.app._toggle_list_view()
-        self.assertEqual(WORKERS_VIEW, self.app.view_mode)
-        self.app._toggle_schedule_view()
-        self.assertEqual(SCHEDULES_VIEW, self.app.view_mode)
-        self.app._toggle_schedule_view()
-        self.assertEqual(JOBS_VIEW, self.app.view_mode)
+        for button, expected in (
+            (self.app.schedule_toggle_button, SCHEDULES_VIEW),
+            (self.app.view_toggle_button, WORKERS_VIEW),
+            (self.app.schedule_toggle_button, SCHEDULES_VIEW),
+            (self.app.schedule_toggle_button, SCHEDULES_VIEW),
+            (self.app.jobs_view_button, JOBS_VIEW),
+        ):
+            button.invoke()
+            self.assertEqual(expected, self.app.view_mode)
+            self.assertEqual(("Jobs", "Schedule", "Workers"), tuple(
+                control.cget("text") for control in (
+                    self.app.jobs_view_button, self.app.schedule_toggle_button,
+                    self.app.view_toggle_button,
+                )
+            ))
 
     def test_group_menu_enrolls_whole_shared_group_without_submitting_jobs(self):
         folder = "group:group-a"

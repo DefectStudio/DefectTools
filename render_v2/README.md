@@ -73,9 +73,14 @@ in the group. Retry uses the same request identities to avoid duplicate jobs;
 the same Manager session can resume a partially submitted batch from the group
 menu. Wait for submission to finish before closing the Manager.
 
-To repeat a group on a schedule, right-click its folder and choose **Send Group
-to Scheduled Rendering**. The **Schedule** toolbar button (beside Workers) opens
-the shared schedule list. Enrollment creates an inactive draft. Select the
+The toolbar always shows **Jobs**, **Schedule**, and **Workers**; each button
+opens its named view. To repeat a group on a schedule, right-click its folder
+and choose **Send Group to Scheduled Rendering**. The **Schedule** button opens
+the shared schedule list. Each scheduled group has a folder triangle to show
+or hide all its shots and their current statuses. Groups start collapsed each
+time you enter Schedule, and refresh preserves their expansion while you stay
+on that page. Selecting a shot keeps its parent group's schedule and history
+available. Enrollment creates an inactive draft. Select the
 group, enter a 24-hour **HH:MM**, select weekdays, then **Submit** to activate.
 All schedule clocks and history use **Pacific local time (America/Los_Angeles)**,
 automatically switching between **PST (UTC-8)** and **PDT (UTC-7)**. A chosen
