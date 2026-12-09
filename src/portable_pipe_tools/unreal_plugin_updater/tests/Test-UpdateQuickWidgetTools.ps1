@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [string]$Updater = '',
-    [string]$ScratchRoot = 'I:\AICache\QuickWidgetToolsUpdater-tests',
+    [string]$ScratchRoot = '',
     [string[]]$Only = @()
 )
 
@@ -10,10 +10,11 @@ $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($Updater)) {
     $Updater = Join-Path (Split-Path -Parent $PSScriptRoot) 'UpdateQuickWidgetTools.ps1'
 }
-$scratch = [IO.Path]::GetFullPath($ScratchRoot).TrimEnd('\')
-if (-not $scratch.StartsWith('I:\AICache\', [StringComparison]::OrdinalIgnoreCase)) {
-    throw 'All integration-test output must remain beneath I:\AICache.'
+if ([string]::IsNullOrWhiteSpace($ScratchRoot)) {
+    $ScratchRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'DefectStudio\QuickWidgetToolsUpdater-tests'
 }
+if (-not ($ScratchRoot -match '^[A-Za-z]:[\\/]' -or $ScratchRoot -match '^\\\\[^\\/]+[\\/][^\\/]+(?:[\\/]|$)')) { throw 'ScratchRoot must be an absolute path.' }
+$scratch = [IO.Path]::GetFullPath($ScratchRoot).TrimEnd('\')
 if (-not (Test-Path -LiteralPath $Updater -PathType Leaf)) { throw "Updater is not ready: $Updater" }
 $runRoot = Join-Path $scratch ('integration-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmssfff') + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
 New-Item -ItemType Directory -Path $runRoot -Force | Out-Null
@@ -54,6 +55,33 @@ function Run-Native([string]$File, [string[]]$Arguments, [string]$Directory, [sw
         throw "Native command failed ($($result.ExitCode)): $File $($Arguments -join ' ')`n$($result.Output)"
     }
     $result
+}
+
+function Validate-Launcher([string]$Launcher, [string]$CacheDirectory, [string]$Directory) {
+    # cmd.exe needs its outer command quotes preserved rather than C-runtime escaping.
+    $start = New-Object Diagnostics.ProcessStartInfo
+    $start.FileName = $env:ComSpec
+    $start.Arguments = '/d /s /c ""' + $Launcher + '" -ValidateSource -CacheDirectory "' + $CacheDirectory + '""'
+    $start.WorkingDirectory = $Directory
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $process = New-Object Diagnostics.Process
+    $process.StartInfo = $start
+    try {
+        [void]$process.Start()
+        $process.StandardInput.Close()
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit(30000)) {
+            $process.Kill()
+            $process.WaitForExit()
+            throw "Launcher validation timed out: $Launcher"
+        }
+        [pscustomobject]@{ ExitCode = $process.ExitCode; Output = $stdout.Result + $stderr.Result }
+    } finally { $process.Dispose() }
 }
 
 function Git([string]$Repository, [string[]]$Arguments, [switch]$AllowFailure) {
@@ -153,9 +181,10 @@ function New-Fixture([string]$Name, [switch]$Submodule, [switch]$NoRootAttribute
 
 function Invoke-Worker($Fixture, [string]$Label = 'install', [string]$Source = $null) {
     if (-not $Source) { $Source = $Fixture.Source }
-    $operation = Join-Path $Fixture.CaseRoot ('operation-' + $Label)
+    $cache = Join-Path $Fixture.CaseRoot 'updater-cache'
+    $operation = Join-Path $cache ('operation-' + $Label)
     New-Item -ItemType Directory -Path $operation -Force | Out-Null
-    $run = Run-Native $windowsPowerShell @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $Updater, '-Worker', '-ProjectFile', $Fixture.Project, '-SourcePlugin', $Source, '-OperationDirectory', $operation) $runRoot -AllowFailure
+    $run = Run-Native $windowsPowerShell @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $Updater, '-Worker', '-ProjectFile', $Fixture.Project, '-SourcePlugin', $Source, '-CacheDirectory', $cache, '-OperationDirectory', $operation) $runRoot -AllowFailure
     Write-Text (Join-Path $operation 'worker-console.txt') $run.Output
     $jsonPath = Join-Path $operation 'result.json'
     $json = $null
@@ -207,6 +236,58 @@ function Test-Case([string]$Name, [scriptblock]$Body) {
     $watch.Stop()
     $results.Add($record)
     $results | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $runRoot 'test-results.json') -Encoding UTF8
+}
+
+Test-Case 'relocated-checkout-default-source' {
+    $f = New-Fixture 'relocated'
+    $checkout = Join-Path $f.CaseRoot 'Tools Checkout'
+    Init-Git $checkout
+    $canonical = Join-Path $checkout 'Unreal\DefectToolsDev\Plugins\QuickWidgetTools'
+    New-Item -ItemType Directory -Path (Split-Path -Parent $canonical) -Force | Out-Null
+    Copy-Item -LiteralPath $f.Source -Destination $canonical -Recurse
+    $relocatedUpdater = Join-Path $checkout 'src\portable_pipe_tools\unreal_plugin_updater\UpdateQuickWidgetTools.ps1'
+    New-Item -ItemType Directory -Path (Split-Path -Parent $relocatedUpdater) -Force | Out-Null
+    Copy-Item -LiteralPath $Updater -Destination $relocatedUpdater
+    $updaterDirectory = Split-Path -Parent $Updater
+    $checkoutRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $updaterDirectory))
+    $canonicalLauncher = Join-Path (Split-Path -Parent $relocatedUpdater) 'UpdateQuickWidgetTools.bat'
+    Copy-Item -LiteralPath (Join-Path $updaterDirectory 'UpdateQuickWidgetTools.bat') -Destination $canonicalLauncher
+    $compatibilityLauncher = Join-Path $checkout 'tools\UpdateQuickWidgetTools.bat'
+    New-Item -ItemType Directory -Path (Split-Path -Parent $compatibilityLauncher) -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $checkoutRoot 'tools\UpdateQuickWidgetTools.bat') -Destination $compatibilityLauncher
+    [void](Git $checkout @('add', '--all'))
+    [void](Git $checkout @('commit', '-m', 'Create relocated checkout fixture'))
+    $cache = Join-Path $f.CaseRoot 'relocated updater cache'
+    $run = Run-Native $windowsPowerShell @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $relocatedUpdater, '-CacheDirectory', $cache, '-ValidateSource') $runRoot -AllowFailure
+    Assert ($run.ExitCode -eq 0) ('Relocated updater failed to discover its default plugin: ' + $run.Output)
+    $result = $run.Output | ConvertFrom-Json
+    Assert ($result.Status -eq 'Source verified') 'Relocated updater did not verify its source'
+    Assert ($result.Source -eq $canonical) 'Default source was not resolved from the relocated checkout'
+    Assert ($result.Files -gt 0) 'Relocated source discovery returned no files'
+    $otherDirectory = Join-Path $f.CaseRoot 'Other CWD'
+    New-Item -ItemType Directory -Path $otherDirectory -Force | Out-Null
+    $number = 0
+    foreach ($launcher in @($canonicalLauncher, $compatibilityLauncher)) {
+        $number++
+        $launcherCache = Join-Path $f.CaseRoot ('launcher cache ' + $number)
+        $run = Validate-Launcher $launcher $launcherCache $otherDirectory
+        Assert ($run.ExitCode -eq 0) ('Relocated launcher failed: ' + $launcher + '. ' + $run.Output)
+        $result = $run.Output | ConvertFrom-Json
+        Assert ($result.Status -eq 'Source verified' -and $result.Source -eq $canonical) ('Launcher did not forward ValidateSource and discover its own checkout: ' + $launcher)
+        Assert (Test-Path -LiteralPath $launcherCache -PathType Container) ('Launcher did not forward CacheDirectory: ' + $launcher)
+    }
+}
+
+Test-Case 'operation-directory-escape-refusal' {
+    $f = New-Fixture 'operation-directory-escape-refusal'
+    $head = (Git $f.Repository @('rev-parse', 'HEAD')).Output.Trim()
+    $cache = Join-Path $f.CaseRoot 'updater-cache'
+    $outside = Join-Path $f.CaseRoot 'updater-cache-escape\operation'
+    foreach ($operation in @($outside, $cache)) {
+        $run = Run-Native $windowsPowerShell @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $Updater, '-Worker', '-ProjectFile', $f.Project, '-SourcePlugin', $f.Source, '-CacheDirectory', $cache, '-OperationDirectory', $operation) $runRoot -AllowFailure
+        Assert-Refused $run $f $head
+    }
+    Assert (-not (Test-Path -LiteralPath $outside)) 'Rejected operation created files outside its cache'
 }
 
 Test-Case 'ordinary-folder-and-noop' {

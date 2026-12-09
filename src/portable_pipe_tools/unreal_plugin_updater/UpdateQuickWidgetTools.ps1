@@ -5,6 +5,7 @@ param(
     [string]$ProjectFile,
     [string]$SourcePlugin = '',
     [string]$OperationDirectory,
+    [string]$CacheDirectory = '',
     [switch]$ValidateSource
 )
 $ErrorActionPreference = 'Stop'
@@ -12,10 +13,36 @@ $ErrorActionPreference = 'Stop'
 $windowsModules = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules'
 $env:PSModulePath = $windowsModules + [IO.Path]::PathSeparator + $env:PSModulePath
 $script:updaterScriptPath = $PSCommandPath
-if (!$SourcePlugin) { $SourcePlugin = Join-Path (Split-Path -Parent $PSScriptRoot) 'Unreal\DefectToolsDev\Plugins\QuickWidgetTools' }
-$cacheBase = 'I:\AICache'
-$cacheRoot = Join-Path $cacheBase 'QuickWidgetToolsUpdater'
-if (!(Test-Path -LiteralPath $cacheBase -PathType Container)) { throw 'I:\AICache is unavailable. Restore access to that drive before using the updater.' }
+if (!$SourcePlugin) {
+    $checkoutRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
+    $SourcePlugin = Join-Path $checkoutRoot 'Unreal\DefectToolsDev\Plugins\QuickWidgetTools'
+}
+
+function Full-Path([string]$Path) { [IO.Path]::GetFullPath($Path).TrimEnd('\','/') }
+function Under-Path([string]$Path, [string]$Root) { (Full-Path $Path).StartsWith((Full-Path $Root) + '\', [StringComparison]::OrdinalIgnoreCase) }
+function Assert-NoLinks([string]$Path, [switch]$Tree) {
+    $candidate = Full-Path $Path
+    while ($candidate) {
+        if ((Test-Path -LiteralPath $candidate) -and ((Get-Item -LiteralPath $candidate -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Junctions and symbolic links are not supported: $candidate" }
+        $parent = [IO.Path]::GetDirectoryName($candidate)
+        if (!$parent -or $parent -eq $candidate) { break }; $candidate = $parent
+    }
+    if ($Tree -and (Test-Path -LiteralPath $Path)) {
+        $links = @(Get-ChildItem -LiteralPath $Path -Recurse -Force | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint })
+        if ($links.Count) { throw "The plugin contains a junction or symbolic link: $($links[0].FullName)" }
+    }
+}
+
+# Keep per-user runtime data outside the checkout; no workstation drive is required.
+if ([string]::IsNullOrWhiteSpace($CacheDirectory)) {
+    $localData = [Environment]::GetFolderPath('LocalApplicationData')
+    if ([string]::IsNullOrWhiteSpace($localData)) { throw 'Windows local application data is unavailable. Specify an absolute -CacheDirectory.' }
+    $CacheDirectory = Join-Path $localData 'DefectStudio\QuickWidgetToolsUpdater'
+}
+$cacheRoot = Full-Path $CacheDirectory
+if (![IO.Path]::IsPathRooted($CacheDirectory) -or [IO.Path]::GetPathRoot($CacheDirectory) -ne [IO.Path]::GetPathRoot($cacheRoot)) { throw 'CacheDirectory must be an absolute path.' }
+if ($cacheRoot -eq [IO.Path]::GetPathRoot($CacheDirectory).TrimEnd('\','/')) { throw 'CacheDirectory must be a dedicated folder, not a drive or share root.' }
+Assert-NoLinks $cacheRoot
 New-Item -ItemType Directory -Path $cacheRoot -Force | Out-Null
 $env:TEMP = $cacheRoot
 $env:TMP = $cacheRoot
@@ -66,23 +93,9 @@ public static class QwtNative {
 }
 "@
 }
-function Full-Path([string]$Path) { [IO.Path]::GetFullPath($Path).TrimEnd('\','/') }
-function Under-Path([string]$Path, [string]$Root) { (Full-Path $Path).StartsWith((Full-Path $Root) + '\', [StringComparison]::OrdinalIgnoreCase) }
-function Assert-NoLinks([string]$Path, [switch]$Tree) {
-    $candidate = Full-Path $Path
-    while ($candidate) {
-        if ((Test-Path -LiteralPath $candidate) -and ((Get-Item -LiteralPath $candidate -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Junctions and symbolic links are not supported: $candidate" }
-        $parent = [IO.Path]::GetDirectoryName($candidate)
-        if (!$parent -or $parent -eq $candidate) { break }; $candidate = $parent
-    }
-    if ($Tree -and (Test-Path -LiteralPath $Path)) {
-        $links = @(Get-ChildItem -LiteralPath $Path -Recurse -Force | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint })
-        if ($links.Count) { throw "The plugin contains a junction or symbolic link: $($links[0].FullName)" }
-    }
-}
 function Assert-OperationPath([string]$Path) {
     $absolute = Full-Path $Path
-    if (!(Under-Path $absolute $cacheBase)) { throw 'Operation files must be beneath I:\AICache.' }
+    if (!(Under-Path $absolute $cacheRoot)) { throw "Operation files must be beneath the updater cache directory: $cacheRoot" }
     Assert-NoLinks $absolute
     return $absolute
 }
@@ -496,7 +509,7 @@ $install.Add_Click({
         $script:uiOperation = Join-Path $cacheRoot $id
         New-Item -ItemType Directory -Path $script:uiOperation | Out-Null
         $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        $args = @('-NoProfile','-ExecutionPolicy','Bypass','-File',$script:updaterScriptPath,'-Worker','-ProjectFile',$selected,'-SourcePlugin',$SourcePlugin,'-OperationDirectory',$script:uiOperation)
+        $args = @('-NoProfile','-ExecutionPolicy','Bypass','-File',$script:updaterScriptPath,'-Worker','-ProjectFile',$selected,'-SourcePlugin',$SourcePlugin,'-CacheDirectory',$cacheRoot,'-OperationDirectory',$script:uiOperation)
         $si = New-Object Diagnostics.ProcessStartInfo
         $si.FileName = $powershell; $si.Arguments = [QwtNative]::Arguments([string[]]$args); $si.UseShellExecute = $false; $si.CreateNoWindow = $true; $si.WindowStyle = 'Hidden'
         $script:workerProcess = [Diagnostics.Process]::Start($si)

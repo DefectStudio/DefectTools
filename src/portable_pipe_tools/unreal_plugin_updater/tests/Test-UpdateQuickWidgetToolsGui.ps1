@@ -1,10 +1,13 @@
 #requires -Version 5.1
 [CmdletBinding()]
-param([string]$Updater = '', [string]$ScratchRoot = 'I:\AICache\QuickWidgetToolsUpdater-gui-tests')
+param([string]$Updater = '', [string]$ScratchRoot = '')
 $ErrorActionPreference = 'Stop'
 if (!$Updater) { $Updater = Join-Path (Split-Path -Parent $PSScriptRoot) 'UpdateQuickWidgetTools.ps1' }
+if ([string]::IsNullOrWhiteSpace($ScratchRoot)) {
+    $ScratchRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'DefectStudio\QuickWidgetToolsUpdater-gui-tests'
+}
+if (-not ($ScratchRoot -match '^[A-Za-z]:[\\/]' -or $ScratchRoot -match '^\\\\[^\\/]+[\\/][^\\/]+(?:[\\/]|$)')) { throw 'ScratchRoot must be an absolute path.' }
 $ScratchRoot = [IO.Path]::GetFullPath($ScratchRoot).TrimEnd('\')
-if (!$ScratchRoot.StartsWith('I:\AICache\', [StringComparison]::OrdinalIgnoreCase)) { throw 'GUI test files must remain beneath I:\AICache.' }
 $runRoot = Join-Path $ScratchRoot ([DateTime]::Now.ToString('yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8))
 New-Item -ItemType Directory -Path $runRoot -Force | Out-Null
 $env:TEMP = $runRoot; $env:TMP = $runRoot
@@ -60,12 +63,13 @@ $body = $body.Replace('__FOLDER__',(Split-Path -Parent $fixture).Replace("'","''
 $scriptText = [IO.File]::ReadAllText($Updater)
 $entry = 'try { [void]$form.ShowDialog() } finally { $timer.Dispose(); $form.Dispose() }'
 if (!$scriptText.Contains($entry)) { throw 'GUI test entry point missing.' }
-$scriptText = $scriptText.Replace("Join-Path `$cacheBase 'QuickWidgetToolsUpdater'", "'" + (Join-Path $runRoot 'cache').Replace("'","''") + "'")
 $hostFile = Join-Path $runRoot 'GuiTestHost.ps1'
 [IO.File]::WriteAllText($hostFile,$scriptText.Replace($entry,$body),[Text.UTF8Encoding]::new($false))
 $start = New-Object Diagnostics.ProcessStartInfo
 $start.FileName = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$start.Arguments = '-NoProfile -ExecutionPolicy Bypass -STA -File "' + $hostFile + '" -SourcePlugin "' + (Join-Path (Split-Path -Parent (Split-Path -Parent $Updater)) 'Unreal\DefectToolsDev\Plugins\QuickWidgetTools') + '"'
+$checkoutRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $Updater)))
+$sourcePlugin = Join-Path $checkoutRoot 'Unreal\DefectToolsDev\Plugins\QuickWidgetTools'
+$start.Arguments = '-NoProfile -ExecutionPolicy Bypass -STA -File "' + $hostFile + '" -SourcePlugin "' + $sourcePlugin + '" -CacheDirectory "' + (Join-Path $runRoot 'cache') + '"'
 $start.UseShellExecute = $false; $start.CreateNoWindow = $true; $start.WindowStyle = 'Hidden'
 $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
 $process = [Diagnostics.Process]::Start($start)
