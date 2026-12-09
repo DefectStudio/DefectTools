@@ -77,8 +77,10 @@ To repeat a group on a schedule, right-click its folder and choose **Send Group
 to Scheduled Rendering**. The **Schedule** toolbar button (beside Workers) opens
 the shared schedule list. Enrollment creates an inactive draft. Select the
 group, enter a 24-hour **HH:MM**, select weekdays, then **Submit** to activate.
-All schedule clocks and history use **fixed PST (UTC-8 year-round)**, including
-summer. **Pause** stops future submissions; **Remove** removes the recurrence
+All schedule clocks and history use **Pacific local time (America/Los_Angeles)**,
+automatically switching between **PST (UTC-8)** and **PDT (UTC-7)**. A chosen
+22:30 remains 22:30 on the local clock all year. **Pause** stops future submissions;
+**Remove** removes the recurrence
 without deleting the group or its render jobs.
 
 The hosted dispatcher checks schedules every minute. At least one updated,
@@ -89,7 +91,10 @@ and queues next-version replacements inside the same group. Workers continue
 to update project content to latest before rendering. Scheduling time is the
 submission time; render start depends on available Workers.
 
-Each group runs at most once per scheduled PST date. Busy, failed, empty or
+Each group runs at most once per scheduled Pacific calendar date. When the
+spring clock skips a scheduled hour, that occurrence shifts forward by the
+clock gap (02:30 becomes 03:30). When the fall clock repeats an hour, the first
+occurrence is used and the group is not submitted twice. Busy, failed, empty or
 unsupported groups are skipped. Unstarted occurrences older than two hours are
 skipped instead of building an offline backlog. Plans and accepted replacements
 are saved centrally so interrupted submissions can resume on another eligible

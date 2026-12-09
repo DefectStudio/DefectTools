@@ -22,7 +22,7 @@ def schedule_record(**changes):
     return parse_schedule({
         "schedule_id": "schedule-a", "group_id": "group-a", "group_name": "Nightlies A",
         "group_job_count": 1, "enabled": False, "draft": True, "time": None, "weekdays": [],
-        "timezone": "PST", "utc_offset_minutes": -480, "revision": 1, **changes,
+        "timezone": "America/Los_Angeles", "utc_offset_minutes": -480, "revision": 1, **changes,
     })
 
 
@@ -201,22 +201,23 @@ class ScheduleAppTests(unittest.TestCase):
             self.app._on_delete_key(None)
         delete_jobs.assert_not_called()
 
-    def test_history_reports_actual_completion_and_submission_separately_in_fixed_pst(self):
+    def test_history_reports_actual_completion_and_submission_separately_in_pacific_daylight_time(self):
         saved = replace(self.a, draft=False, enabled=True, time_pst="22:30", weekdays=(0,),
-                        last_submitted_utc="2026-07-02T06:30:00Z", last_rendered_utc="2026-07-02T07:00:00Z")
+                        last_submitted_utc="2026-07-02T05:30:00Z", last_rendered_utc="2026-07-02T06:00:00Z")
         self.app.all_schedules = [saved]
         self.select()
         run = parse_schedule_run({
             "run_id": "r", "schedule_id": saved.schedule_id, "group_id": "group-a", "group_name": "Nightlies A",
-            "status": "complete", "scheduled_for_utc": "2026-07-02T06:30:00Z",
-            "submitted_utc": "2026-07-02T06:31:00Z", "rendered_utc": "2026-07-02T07:00:00Z",
+            "status": "complete", "scheduled_for_utc": "2026-07-02T05:30:00Z",
+            "submitted_utc": "2026-07-02T05:31:00Z", "rendered_utc": "2026-07-02T06:00:00Z",
             "source_job_count": 1, "submitted_job_count": 1, "completed_job_count": 1,
         })
         self.app._show_schedule_history([run])
         text = self.app.log_text.get("1.0", "end")
-        self.assertIn("Last submitted: 2026-07-01 22:30:00 PST", text)
-        self.assertIn("Last rendered (all shots completed): 2026-07-01 23:00:00 PST", text)
-        self.assertIn("Submitted: 2026-07-01 22:31:00 PST", text)
+        self.assertIn("Last submitted: 2026-07-01 22:30:00 PDT", text)
+        self.assertIn("Last rendered (all shots completed): 2026-07-01 23:00:00 PDT", text)
+        self.assertIn("Submitted: 2026-07-01 22:31:00 PDT", text)
+        self.assertIn("All times are Pacific local time (PST/PDT; daylight saving automatic).", text)
         self.assertIn("1/1 submitted, 1 completed, 0 failed", text)
 
     def test_repeated_list_refresh_does_not_generate_redundant_selection_events(self):

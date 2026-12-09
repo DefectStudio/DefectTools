@@ -256,23 +256,34 @@ additional migration beyond the existing shared-folder migration. Run
 
 ## Shared scheduled group rendering
 
-Service `0.13.0` advertises `features.scheduled_groups: true`. Apply additive
-`0006_group_schedules.sql` to the V2 database before deploying it. Both V2
+Service `0.13.1` advertises `features.scheduled_groups: true`. Apply additive
+`0006_group_schedules.sql` and `0007_pacific_schedule_timezone.sql` to the V2
+database before deploying it. Both V2
 Wrangler configurations register a once-per-minute cron. This deployment
 creates no schedules and enables none automatically.
 
-Schedules use **fixed PST, UTC-8 all year**. `time` is 24-hour `HH:MM` and
+Schedules use **Pacific local time, America/Los_Angeles**, automatically
+following PST (UTC-8) in winter and PDT (UTC-7) in summer. `time` is 24-hour `HH:MM` and
 `weekdays` uses Monday `0` through Sunday `6`. Timestamps ending `_utc` are ISO
 UTC strings; run `lease_expires_at` is Unix seconds. There is one schedule per
 stable group ID. Renaming a folder keeps its schedule. Dissolving a folder
 invalidates pending/executing work without deleting accepted render outputs.
+The first API read or scheduler tick converts existing fixed-PST recurrences
+once, retaining their chosen clock and weekdays and recalculating future UTC
+dates. The revision increases once; existing run history and active leases are
+preserved. The legacy `time_pst`/`utc_offset_minutes` database column names remain
+for compatibility, while the explicit `timezone` marker controls recurrence.
+If a chosen time falls in the missing spring hour it moves forward by the gap
+for that date (02:30 becomes 03:30). Repeated fall times use the first occurrence
+and still run at most once per Pacific date.
 
 Manager API:
 
 - `GET /api/v1/group-schedules` returns `schedules`; viewer also has read access.
   Fields are `schedule_id`, `group_id`, `group_name`, `group_job_count`,
-  `enabled`, `draft`, `time`, `weekdays`, `timezone: "PST"`,
-  `utc_offset_minutes: -480`, `next_run_utc`, `revision`, `created_utc`,
+  `enabled`, `draft`, `time`, `weekdays`, `timezone: "America/Los_Angeles"`,
+  `utc_offset_minutes` (-480 or -420 at the next occurrence, or now if none),
+  `next_run_utc`, `revision`, `created_utc`,
   `updated_utc`, `last_submitted_utc`, `last_rendered_utc`, `last_run_status`,
   and `last_message`.
 - `POST /api/v1/group-schedules {group_id}` idempotently enrolls a disabled
@@ -290,7 +301,7 @@ Manager API:
   actual `render_finished_utc` and message.
 
 The cron materializes at most the latest due occurrence after an outage and
-uses a unique schedule/PST-date key. Unstarted work has a two-hour catch-up
+uses a unique schedule/Pacific-date key. Unstarted work has a two-hour catch-up
 window. Older work is skipped; missed days do not form a queue avalanche.
 Empty groups, active groups, failed/canceled shots and unsupported job types
 are skipped as a whole. A partial executor crash resumes its same occurrence
@@ -336,8 +347,9 @@ using the latest real `jobs.render_finished_at`. Narrow database triggers save
 those statuses/times in schedule history before jobs are changed or deleted;
 tomorrow's replacement cannot erase today's rendered date.
 
-Run `npm run test:schedules` for isolated Miniflare/D1 tests covering fixed PST
-and DST dates, Manager revisions/drafts, concurrent claims, project scope,
+Run `npm run test:schedules` for isolated Miniflare/D1 tests covering Pacific
+summer/winter and both DST transitions, migration idempotence and lease
+preservation, Manager revisions/drafts, concurrent claims, project scope,
 all-plan preflight, lost-response replay, alternate-worker lease recovery,
 active-child lease preservation, pause/remove cancellation, completion history
 after source deletion, busy groups and bounded offline catch-up. Set

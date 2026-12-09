@@ -13,7 +13,7 @@ const sourceRoot=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 await mkdir(cache,{recursive:true});process.chdir(cache);
 await build({entryPoints:[resolve(sourceRoot,'src/index.ts')],bundle:true,format:'esm',platform:'neutral',outfile:resolve(cache,'dispatcher.mjs')});
 await build({entryPoints:[resolve(sourceRoot,'src/schedules.ts')],bundle:true,format:'esm',platform:'neutral',outfile:resolve(cache,'schedule-math.mjs')});
-const {nextPstOccurrence}=await import(pathToFileURL(resolve(cache,'schedule-math.mjs')).href);
+const {nextPacificOccurrence,latestPacificOccurrence,pacificDate,pacificOffsetMinutes,normalizePacificSchedules,tickGroupSchedules}=await import(pathToFileURL(resolve(cache,'schedule-math.mjs')).href);
 const tokens={manager:'test-manager',worker:'test-worker',submit:'test-submit',viewer:'test-viewer'};
 const options={modules:true,scriptPath:resolve(cache,'dispatcher.mjs'),compatibilityDate:'2026-08-18',d1Databases:['DB'],d1Persist:resolve(cache,`d1-${randomUUID()}`),
   bindings:{ENVIRONMENT:'v2-local',API_VERSION:'v1',LEASE_SECONDS:'300',MANAGER_TOKEN:tokens.manager,WORKER_TOKEN:tokens.worker,SUBMIT_TOKEN:tokens.submit,VIEWER_TOKEN:tokens.viewer}};
@@ -39,7 +39,7 @@ async function seed(name,count=1){
   const schedule=(await request('/group-schedules',{method:'POST',body:{group_id:name},expected:201})).schedule;return {schedule,ids};
 }
 async function enable(schedule){return (await request(`/group-schedules/${schedule.schedule_id}`,{method:'PUT',body:{expected_revision:schedule.revision,time:'22:30',weekdays:[0,1,2,3,4,5,6],enabled:true}})).schedule;}
-async function due(schedule,minutes=1){const stamp=new Date(Date.now()-minutes*60000);const local=new Date(stamp.getTime()-8*3600000).toISOString();await db.prepare('UPDATE group_schedules SET next_run_at=?1,time_pst=?2 WHERE id=?3').bind(stamp.toISOString(),local.slice(11,16),schedule.schedule_id).run();}
+async function due(schedule,minutes=1){const stamp=new Date(Date.now()-minutes*60000);const local=new Date(stamp.getTime()+pacificOffsetMinutes(stamp)*60000).toISOString();await db.prepare('UPDATE group_schedules SET next_run_at=?1,time_pst=?2 WHERE id=?3').bind(stamp.toISOString(),local.slice(11,16),schedule.schedule_id).run();}
 async function claim(worker='W',projects=['test-show']){return request('/schedule-runs/claim',{method:'POST',role:'worker',body:{worker_id:worker,projects}});}
 const auth=run=>({worker_id:run.worker_id??'W',lease_token:run.lease_token});
 async function plan(run,source){const original=(await request(`/jobs/${source.source_job_id}`)).job;return {schema_version:1,source_job_id:source.source_job_id,source_revision:source.source_revision,request_id:source.request_id,source_job_name:source.source_job_id,next_version:2,source_data:original,stem_prefix:`${original.shot_name}_beauty`,output_relative_directory:original.output_relative_directory};}
@@ -51,11 +51,41 @@ try{
   db=await farm.getD1Database('DB');for(const name of (await readdir(resolve(sourceRoot,'migrations'))).filter(n=>n.endsWith('.sql')).sort()){
     const sql=await readFile(resolve(sourceRoot,'migrations',name),'utf8');for(const statement of sql.split(/;\s*(?:\r?\n|$)/).map(s=>s.trim()).filter(Boolean))await db.prepare(statement).run();
   }
-  equal(nextPstOccurrence('22:00',[0,1,2,3,4,5,6],new Date('2026-07-01T01:00:00Z')),'2026-07-01T06:00:00.000Z','Summer remains UTC-8');
-  equal(nextPstOccurrence('22:00',[0,1,2,3,4,5,6],new Date('2026-12-01T01:00:00Z')),'2026-12-01T06:00:00.000Z');
-  equal(nextPstOccurrence('22:00',[0],new Date('2026-12-08T06:00:00Z')),'2026-12-15T06:00:00.000Z','Monday maps to0 and exact instant advances');
-  equal(nextPstOccurrence('01:30',[6],new Date('2026-11-01T09:30:00Z')),'2026-11-08T09:30:00.000Z','PST fall-back hour cannot create a second occurrence');
-  equal(nextPstOccurrence('02:30',[6],new Date('2026-03-08T09:00:00Z')),'2026-03-08T10:30:00.000Z','PST spring-forward hour remains a valid fixed-offset time');
+  const everyDay=[0,1,2,3,4,5,6];
+  equal(nextPacificOccurrence('22:00',everyDay,new Date('2026-07-01T01:00:00Z')),'2026-07-01T05:00:00.000Z','Summer follows PDT UTC-7');
+  equal(nextPacificOccurrence('22:00',everyDay,new Date('2026-12-01T01:00:00Z')),'2026-12-01T06:00:00.000Z','Winter follows PST UTC-8');
+  equal(nextPacificOccurrence('22:00',[0],new Date('2026-12-08T06:00:00Z')),'2026-12-15T06:00:00.000Z','Monday maps to0 and exact instant advances');
+  equal(nextPacificOccurrence('01:30',[6],new Date('2026-11-01T08:00:00Z')),'2026-11-01T08:30:00.000Z','Repeated fall hour chooses earlier PDT occurrence');
+  equal(nextPacificOccurrence('01:30',[6],new Date('2026-11-01T08:31:00Z')),'2026-11-08T09:30:00.000Z','Fall hour cannot create a second occurrence');
+  equal(latestPacificOccurrence('01:30',[6],new Date('2026-11-01T09:15:00Z')),'2026-11-01T08:30:00.000Z','Fall catch-up retains earlier occurrence after clock repeats');
+  equal(nextPacificOccurrence('02:30',[6],new Date('2026-03-08T09:00:00Z')),'2026-03-08T10:30:00.000Z','Missing spring 02:30 shifts forward to03:30');
+  equal(nextPacificOccurrence('02:30',everyDay,new Date('2026-03-08T10:30:00Z')),'2026-03-09T09:30:00.000Z','Following day returns to02:30 local time');
+  equal(latestPacificOccurrence('02:30',everyDay,new Date('2026-03-08T10:29:00Z')),'2026-03-07T10:30:00.000Z','Gap occurrence is not due before shifted instant');
+  equal(latestPacificOccurrence('02:30',everyDay,new Date('2026-03-08T10:30:00Z')),'2026-03-08T10:30:00.000Z','Gap occurrence due exactly once at shifted instant');
+  equal(pacificDate(new Date('2026-07-01T06:59:59Z')),'2026-06-30','Summer UTC date can differ from Pacific date');
+  equal(pacificDate(new Date('2026-07-01T07:00:00Z')),'2026-07-01','Midnight uses hour00 on its proper date');
+  equal(pacificDate(new Date('2027-01-01T07:59:59Z')),'2026-12-31','Pacific year boundary');
+  equal(nextPacificOccurrence('00:00',[2],new Date('2026-07-01T06:59:59Z')),'2026-07-01T07:00:00.000Z','Weekdays use local date, not UTC');
+  equal(pacificOffsetMinutes(new Date('2026-03-08T09:59:59.999Z')),-480);
+  equal(pacificOffsetMinutes(new Date('2026-03-08T10:00:00Z')),-420);
+  equal(pacificOffsetMinutes(new Date('2026-11-01T08:59:59.999Z')),-420);
+  equal(pacificOffsetMinutes(new Date('2026-11-01T09:00:00Z')),-480);
+  const migration=await seed('timezone-migration');let migrated=await enable(migration.schedule);
+  await db.prepare("UPDATE group_schedules SET timezone='PST',next_run_at='2026-07-01T06:30:00.000Z' WHERE id=?1").bind(migrated.schedule_id).run();
+  await db.prepare("INSERT INTO schedule_runs(id,schedule_id,group_id,group_name,local_date,scheduled_for,status,materialization_token,created_at,worker_id,lease_token,lease_expires_at) VALUES('legacy-run',?1,'timezone-migration','Legacy','2026-06-29','2026-06-30T06:30:00.000Z','executing','legacy-token','2026-06-30T06:30:00.000Z','W','keep-this-lease',unixepoch()+300)").bind(migrated.schedule_id).run();
+  await Promise.all([normalizePacificSchedules({DB:db},new Date('2026-07-01T01:00:00Z')),normalizePacificSchedules({DB:db},new Date('2026-07-01T01:00:00Z'))]);
+  let converted=await db.prepare('SELECT * FROM group_schedules WHERE id=?1').bind(migrated.schedule_id).first();
+  equal(converted.timezone,'America/Los_Angeles');equal(converted.next_run_at,'2026-07-01T05:30:00.000Z');equal(converted.revision,migrated.revision+1,'Concurrent migration increments revision only once');
+  equal((await db.prepare("SELECT lease_token FROM schedule_runs WHERE id='legacy-run'").first()).lease_token,'keep-this-lease','Migration preserves live occurrence lease and history');
+  await normalizePacificSchedules({DB:db},new Date('2026-07-02T01:00:00Z'));converted=await db.prepare('SELECT * FROM group_schedules WHERE id=?1').bind(migrated.schedule_id).first();
+  equal(converted.next_run_at,'2026-07-01T05:30:00.000Z','Repeated reads never move an already converted recurrence');equal(converted.revision,migrated.revision+1);
+  migrated=(await request('/group-schedules')).schedules.find(s=>s.schedule_id===migrated.schedule_id);equal(migrated.utc_offset_minutes,-420,'DTO offset describes next occurrence');
+  await request(`/group-schedules/${migrated.schedule_id}`,{method:'PUT',body:{expected_revision:migrated.revision,enabled:false}});
+  const fold=await seed('fall-fold');await enable(fold.schedule);await db.prepare("UPDATE group_schedules SET next_run_at='2026-11-01T08:30:00.000Z',time_pst='01:30' WHERE id=?1").bind(fold.schedule.schedule_id).run();
+  await tickGroupSchedules({DB:db},new Date('2026-11-01T08:31:00Z'));await tickGroupSchedules({DB:db},new Date('2026-11-01T09:31:00Z'));
+  const foldRows=(await db.prepare('SELECT * FROM schedule_runs WHERE schedule_id=?1').bind(fold.schedule.schedule_id).all()).results;
+  equal(foldRows.length,1,'Cron creates one local-date occurrence across both fall hours');equal(foldRows[0].local_date,'2026-11-01');equal(foldRows[0].scheduled_for,'2026-11-01T08:30:00.000Z');
+  await db.prepare('UPDATE group_schedules SET enabled=0 WHERE id=?1').bind(fold.schedule.schedule_id).run();
   await request('/group-schedules',{method:'POST',role:'worker',body:{group_id:'none'},expected:403});
   await request('/schedule-runs/claim',{method:'POST',body:{worker_id:'X',projects:['test-show']},expected:403});
   let {schedule,ids}=await seed('nightly',2);equal(schedule.draft,true);equal(schedule.enabled,false);equal(schedule.time,null);equal(schedule.weekdays,[]);
@@ -63,7 +93,7 @@ try{
   equal((await claim()).run_available,false,'Draft cannot execute');
   await request(`/group-schedules/${schedule.schedule_id}`,{method:'PUT',body:{expected_revision:1,time:'24:00',weekdays:[0],enabled:true},expected:400});
   await request(`/group-schedules/${schedule.schedule_id}`,{method:'PUT',body:{expected_revision:1,time:'22:00',weekdays:[],enabled:true},expected:400});
-  schedule=await enable(schedule);equal(schedule.utc_offset_minutes,-480);equal(schedule.timezone,'PST');equal(schedule.draft,false);equal(schedule.revision,2);
+  schedule=await enable(schedule);equal(schedule.utc_offset_minutes,pacificOffsetMinutes(new Date(schedule.next_run_utc)));equal(schedule.timezone,'America/Los_Angeles');equal(schedule.draft,false);equal(schedule.revision,2);
   await request(`/group-schedules/${schedule.schedule_id}`,{method:'PUT',body:{expected_revision:1,enabled:false},expected:409});
   await due(schedule);equal((await claim('OTHER',['another-show'])).run_available,false,'Only worker with every source project can claim');
   const claims=await Promise.all([claim(),claim('W2')]);equal(claims.filter(c=>c.run_available).length,1,'Concurrent claims select one lease');

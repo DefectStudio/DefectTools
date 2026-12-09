@@ -44,7 +44,7 @@ def registered_projects(settings_path: Path) -> tuple[Path, list[str]]:
 
 def run_agent(dispatcher, *, settings_path: Path, worker_id: str, stop: Event,
               poll_seconds: float = 30, progress=print, activity=lambda _: None) -> None:
-    progress("Scheduled rendering companion started (fixed PST, UTC-8).")
+    progress("Scheduled rendering companion started (Pacific time, automatic PST/PDT).")
     while not stop.is_set():
         delay = poll_seconds
         try:

@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 from portable_pipe_tools.render_farm.cloud_dispatch import DispatcherClient, DispatcherConnection, DispatcherError
 from portable_pipe_tools.render_farm.schedules import (
-    enroll_group_schedule, format_pst_timestamp, format_schedule_weekdays, get_schedule_runs,
+    enroll_group_schedule, format_pacific_timestamp, format_pst_timestamp, format_schedule_weekdays, get_schedule_runs,
     get_schedules, parse_schedule, parse_schedule_run, remove_schedule, set_schedule_enabled,
     submit_schedule, validate_schedule_time, validate_schedule_weekdays,
 )
@@ -17,7 +17,7 @@ def schedule_payload(**changes):
     return {
         "schedule_id": "schedule-1", "group_id": "group-1", "group_name": "Nightlies",
         "group_job_count": 3, "enabled": True, "draft": False,
-        "time": "22:30", "weekdays": [0, 2, 6], "timezone": "PST", "utc_offset_minutes": -480,
+        "time": "22:30", "weekdays": [0, 2, 6], "timezone": "America/Los_Angeles", "utc_offset_minutes": -480,
         "revision": 4, "next_run_utc": "2026-12-09T06:30:00Z", **changes,
     }
 
@@ -50,15 +50,35 @@ class ScheduleClockTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 validate_schedule_weekdays(value)
 
-    def test_pst_remains_utc_minus_eight_during_summer_and_winter(self):
-        self.assertEqual("2026-07-01 10:00:00 PST", format_pst_timestamp("2026-07-01T18:00:00Z"))
-        self.assertEqual("2026-12-01 10:00:00 PST", format_pst_timestamp("2026-12-01T18:00:00Z"))
-        self.assertEqual("2026-07-01 10:00:00 PST", format_pst_timestamp("2026-07-01T11:00:00-07:00"))
+    def test_pacific_uses_pdt_in_summer_and_pst_in_winter(self):
+        self.assertEqual("2026-07-01 11:00:00 PDT", format_pacific_timestamp("2026-07-01T18:00:00Z"))
+        self.assertEqual("2026-12-01 10:00:00 PST", format_pacific_timestamp("2026-12-01T18:00:00Z"))
+        self.assertEqual("2026-07-01 11:00:00 PDT", format_pacific_timestamp("2026-07-01T11:00:00-07:00"))
+        self.assertIs(format_pst_timestamp, format_pacific_timestamp)
+
+    def test_pacific_labels_exact_dst_boundaries_and_both_fall_clock_occurrences(self):
+        cases = {
+            "2026-03-08T09:59:59Z": "2026-03-08 01:59:59 PST",
+            "2026-03-08T10:00:00Z": "2026-03-08 03:00:00 PDT",
+            "2026-11-01T08:30:00Z": "2026-11-01 01:30:00 PDT",
+            "2026-11-01T08:59:59Z": "2026-11-01 01:59:59 PDT",
+            "2026-11-01T09:00:00Z": "2026-11-01 01:00:00 PST",
+            "2026-11-01T09:30:00Z": "2026-11-01 01:30:00 PST",
+        }
+        for stamp, expected in cases.items():
+            with self.subTest(stamp=stamp):
+                self.assertEqual(expected, format_pacific_timestamp(stamp))
+            with self.subTest(stamp=stamp, windows_without_tzdata=True), patch(
+                "portable_pipe_tools.render_farm.schedules._PACIFIC_ZONE", None,
+            ):
+                self.assertEqual(expected, format_pacific_timestamp(stamp))
 
     def test_pst_converts_across_utc_date_year_and_weekday_boundaries(self):
         self.assertEqual("2026-12-31 23:59:00 PST", format_pst_timestamp("2027-01-01T07:59:00Z"))
         self.assertEqual("2026-12-06 23:00:00 PST", format_pst_timestamp("2026-12-07T07:00:00Z"))
         self.assertEqual("2026-12-07 00:00:00 PST", format_pst_timestamp("2026-12-07T08:00:00Z"))
+        self.assertEqual("2026-07-06 23:59:00 PDT", format_pacific_timestamp("2026-07-07T06:59:00Z"))
+        self.assertEqual("2026-07-07 00:00:00 PDT", format_pacific_timestamp("2026-07-07T07:00:00Z"))
 
     def test_display_is_independent_of_host_timezone_and_handles_missing_history(self):
         self.assertEqual("2026-12-08 00:00:00 PST", format_pst_timestamp(datetime(2026, 12, 8, 8, tzinfo=timezone.utc)))
@@ -81,13 +101,23 @@ class ScheduleModelTests(unittest.TestCase):
 
     def test_invalid_protocol_data_cannot_silently_enable_wrong_schedule(self):
         for changes in (
-            {"enabled": 1}, {"draft": "false"}, {"timezone": "America/Los_Angeles"},
-            {"utc_offset_minutes": -420}, {"revision": True}, {"group_job_count": -1},
+            {"enabled": 1}, {"draft": "false"}, {"timezone": "UTC"},
+            {"utc_offset_minutes": -360}, {"utc_offset_minutes": -480.0}, {"utc_offset_minutes": True},
+            {"timezone": "PST", "utc_offset_minutes": -420}, {"revision": True}, {"group_job_count": -1},
             {"weekdays": [0, 0]}, {"weekdays": [True]}, {"time": "24:00"},
             {"draft": True}, {"group_id": ""}, {"next_run_utc": 3},
         ):
             with self.subTest(changes=changes), self.assertRaises(DispatcherError):
                 parse_schedule(schedule_payload(**changes))
+
+    def test_named_pacific_offsets_and_legacy_pst_are_accepted_during_rollout(self):
+        for changes in (
+            {"utc_offset_minutes": -480},
+            {"utc_offset_minutes": -420, "next_run_utc": "2026-07-02T05:30:00Z"},
+            {"timezone": "PST", "utc_offset_minutes": -480},
+        ):
+            with self.subTest(changes=changes):
+                self.assertEqual("22:30", parse_schedule(schedule_payload(**changes)).time_pst)
 
     def test_schedule_list_rejects_duplicate_groups_and_ids(self):
         dispatcher = Mock()

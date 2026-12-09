@@ -1,4 +1,4 @@
-"""Shared group schedules use fixed PST (UTC-8) throughout the year."""
+"""Shared group schedules follow Pacific local time, including daylight saving."""
 from __future__ import annotations
 
 from collections.abc import Iterable
@@ -6,11 +6,20 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import re
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from portable_pipe_tools.render_farm.cloud_dispatch import DispatcherClient, DispatcherError
 
 
 PST = timezone(timedelta(hours=-8), name="PST")
+PDT = timezone(timedelta(hours=-7), name="PDT")
+PACIFIC_TIMEZONE = "America/Los_Angeles"
+try:
+    _PACIFIC_ZONE = ZoneInfo(PACIFIC_TIMEZONE)
+except ZoneInfoNotFoundError:
+    # Standard Windows Python installations often have no IANA database.
+    # Current US rules cover every date in this feature's render history.
+    _PACIFIC_ZONE = None
 WEEKDAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 RUN_STATUSES = frozenset({
     "pending", "executing", "submitted", "rendering", "complete", "failed", "skipped", "canceled",
@@ -96,17 +105,35 @@ def format_schedule_weekdays(values: Iterable[int]) -> str:
     return ", ".join(WEEKDAY_NAMES[day] for day in validate_schedule_weekdays(days)) if days else "--"
 
 
-def format_pst_timestamp(value: str | datetime | None) -> str:
-    """Convert UTC/offset-aware timestamps to PST; never use the host's DST rules."""
+def pacific_timezone_for_utc(value: datetime):
+    """Return Pacific's offset at a UTC instant without using the host's zone."""
+    if _PACIFIC_ZONE is not None:
+        return _PACIFIC_ZONE
+    value = value.astimezone(timezone.utc)
+    year = value.year
+    march_sunday = 1 + (6 - datetime(year, 3, 1).weekday()) % 7 + 7
+    november_sunday = 1 + (6 - datetime(year, 11, 1).weekday()) % 7
+    daylight_start = datetime(year, 3, march_sunday, 10, tzinfo=timezone.utc)
+    daylight_end = datetime(year, 11, november_sunday, 9, tzinfo=timezone.utc)
+    return PDT if daylight_start <= value < daylight_end else PST
+
+
+def format_pacific_timestamp(value: str | datetime | None) -> str:
+    """Display a UTC/offset-aware timestamp as PST in winter or PDT in summer."""
     if not value:
         return "--"
     try:
         parsed = value if isinstance(value, datetime) else datetime.fromisoformat(value.replace("Z", "+00:00"))
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
-        return parsed.astimezone(PST).strftime("%Y-%m-%d %H:%M:%S PST")
+        utc_value = parsed.astimezone(timezone.utc)
+        return utc_value.astimezone(pacific_timezone_for_utc(utc_value)).strftime("%Y-%m-%d %H:%M:%S %Z")
     except (TypeError, ValueError, OverflowError, AttributeError):
         return "--"
+
+
+# Retain the old import name for callers updating independently of the Manager.
+format_pst_timestamp = format_pacific_timestamp
 
 
 def _invalid_schedule() -> DispatcherError:
@@ -132,8 +159,11 @@ def _count(payload: dict[str, Any], key: str, *, default: int | None = None) -> 
 def parse_schedule(payload: Any) -> RenderSchedule:
     if not isinstance(payload, dict):
         raise _invalid_schedule()
+    zone, offset = payload.get("timezone"), payload.get("utc_offset_minutes")
     if (type(payload.get("enabled")) is not bool or type(payload.get("draft")) is not bool
-            or payload.get("timezone") != "PST" or payload.get("utc_offset_minutes") != -480):
+            or type(offset) is not int
+            or not ((zone == PACIFIC_TIMEZONE and offset in (-480, -420))
+                    or (zone == "PST" and offset == -480))):
         raise _invalid_schedule()
     enabled, draft = payload["enabled"], payload["draft"]
     time_pst, weekdays = payload.get("time"), payload.get("weekdays")

@@ -20,8 +20,9 @@ The companion scans output versions in that Worker's configured Dropbox root.
 It does not update project Git checkouts, launch Unreal, or occupy a render slot.
 The normal render Worker updates the project before rendering each queued job.
 
-The dispatcher owns schedule times and durable run history. Times are fixed
-**PST (UTC-8)** throughout the year. Due runs use atomic expiring leases; the
+The dispatcher owns schedule times and durable run history. Times follow
+**America/Los_Angeles**, switching automatically between **PST (UTC-8)** and
+**PDT (UTC-7)** to preserve the chosen local clock time. Due runs use atomic expiring leases; the
 companion renews its lease independently while preparing and submitting jobs.
 Each original job receives a stable request ID. Every reusable source plan is
 saved centrally before any replacement, with portable output-relative paths.

@@ -33,7 +33,7 @@ import { createJobGroup, dissolveJobGroup, listJobGroups, removeJobsFromGroups, 
 import { claimScheduleRun, deleteGroupSchedule, enrollGroupSchedule, finishScheduleRun, getScheduleRun, heartbeatScheduleRun, listGroupSchedules, listScheduleRuns, rerenderScheduleJob, saveSchedulePlan, tickGroupSchedules, updateGroupSchedule } from "./schedules";
 
 const SERVICE_NAME = "defect-farm-api-v2";
-const SERVICE_VERSION = "0.13.0";
+const SERVICE_VERSION = "0.13.1";
 const API_ROOT = "/api/v1";
 
 function requestId(request: Request): string {

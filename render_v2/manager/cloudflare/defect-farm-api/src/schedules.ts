@@ -6,7 +6,12 @@ const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const ACTIVE = "'pending','executing','submitted','rendering'";
 const LEASE_SECONDS = 300;
 const CATCHUP_MS = 2 * 60 * 60 * 1000;
-type Schedule = { id: string; group_id: string; group_name: string; group_job_count: number; enabled: number; draft: number; time_pst: string | null; weekdays_json: string; next_run_at: string | null; revision: number; created_at: string; updated_at: string; deleted_at: string | null };
+export const PACIFIC_TIMEZONE = "America/Los_Angeles";
+const pacificClock = new Intl.DateTimeFormat("en-CA", {
+  timeZone: PACIFIC_TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+});
+type Schedule = { id: string; group_id: string; group_name: string; group_job_count: number; enabled: number; draft: number; time_pst: string | null; weekdays_json: string; next_run_at: string | null; revision: number; created_at: string; updated_at: string; deleted_at: string | null; timezone: string };
 type Run = { id: string; schedule_id: string; group_id: string; group_name: string; local_date: string; scheduled_for: string; status: string; source_job_count: number; created_at: string; started_at: string | null; submitted_at: string | null; rendered_at: string | null; finished_at: string | null; message: string | null; worker_id: string | null; lease_token: string | null; lease_expires_at: number | null };
 type RunJob = { run_id: string; source_job_id: string; source_revision: number; project: string; request_id: string; plan_json: string | null; receipt_json: string | null; new_job_id: string | null; status: string; render_finished_at: string | null; message: string | null };
 
@@ -16,35 +21,76 @@ function days(value: unknown): number[] {
   return [...new Set(value as number[])].sort((a, b) => a - b);
 }
 function time(value: unknown): string {
-  if (typeof value !== "string" || !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(value)) throw new HttpError(400, "invalid_time", "time must use 24-hour HH:MM in fixed PST (UTC-8).");
+  if (typeof value !== "string" || !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(value)) throw new HttpError(400, "invalid_time", "time must use 24-hour HH:MM in Pacific local time (PST/PDT).");
   return value;
 }
-// All arithmetic is UTC with an explicit eight-hour shift. Host timezone and
-// daylight saving never participate in the schedule.
-export function nextPstOccurrence(clock: string, weekdays: number[], after: Date): string {
-  const local = new Date(after.getTime() - 8 * 3600000);
+type PacificParts = { year: number; month: number; day: number; hour: number; minute: number; second: number };
+function pacificParts(instant: Date): PacificParts {
+  const parts = pacificClock.formatToParts(instant);
+  const part = (type: string): number => Number(parts.find(value => value.type === type)?.value);
+  return { year: part("year"), month: part("month"), day: part("day"), hour: part("hour"), minute: part("minute"), second: part("second") };
+}
+function wallStamp(parts: PacificParts): number { return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second); }
+export function pacificOffsetMinutes(instant: Date): number {
+  return (wallStamp(pacificParts(instant)) - Math.floor(instant.getTime() / 1000) * 1000) / 60000;
+}
+export function pacificDate(instant: Date): string {
+  const local = pacificParts(instant);
+  return new Date(Date.UTC(local.year, local.month - 1, local.day)).toISOString().slice(0, 10);
+}
+// Resolve named-zone wall clocks independently of the host timezone. Repeated
+// fall hours use their first occurrence; missing spring times move forward by
+// the transition gap (02:30 becomes 03:30 on that date).
+function pacificWallTime(day: Date, clock: string): number {
   const [hour, minute] = clock.split(":").map(Number);
+  const wanted = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), hour, minute);
+  const offsets = new Set([-36, -12, 0, 12, 36].map(hours => pacificOffsetMinutes(new Date(wanted + hours * 3600000))));
+  const candidates = [...offsets].map(offset => wanted - offset * 60000).sort((a, b) => a - b);
+  const exact = candidates.find(candidate => wallStamp(pacificParts(new Date(candidate))) === wanted);
+  if (exact !== undefined) return exact;
+  const shifted = candidates.filter(candidate => wallStamp(pacificParts(new Date(candidate))) > wanted)
+    .sort((a, b) => wallStamp(pacificParts(new Date(a))) - wallStamp(pacificParts(new Date(b))));
+  if (shifted[0] !== undefined) return shifted[0];
+  throw new Error("Could not resolve Pacific schedule time");
+}
+export function nextPacificOccurrence(clock: string, weekdays: number[], after: Date): string {
+  const local = pacificParts(after);
   for (let offset = 0; offset < 8; offset++) {
-    const day = new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate() + offset));
+    const day = new Date(Date.UTC(local.year, local.month - 1, local.day + offset));
     if (!weekdays.includes((day.getUTCDay() + 6) % 7)) continue;
-    const candidate = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), (hour ?? 0) + 8, minute);
+    const candidate = pacificWallTime(day, clock);
     if (candidate > after.getTime()) return new Date(candidate).toISOString();
   }
   throw new Error("Could not find next weekly schedule occurrence");
 }
-function latestPstOccurrence(clock: string, weekdays: number[], through: Date): string {
-  const local = new Date(through.getTime() - 8 * 3600000);
-  const [hour, minute] = clock.split(":").map(Number);
+export function latestPacificOccurrence(clock: string, weekdays: number[], through: Date): string {
+  const local = pacificParts(through);
   for (let offset = 0; offset < 8; offset++) {
-    const day = new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate() - offset));
+    const day = new Date(Date.UTC(local.year, local.month - 1, local.day - offset));
     if (!weekdays.includes((day.getUTCDay() + 6) % 7)) continue;
-    const candidate = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), (hour ?? 0) + 8, minute);
+    const candidate = pacificWallTime(day, clock);
     if (candidate <= through.getTime()) return new Date(candidate).toISOString();
   }
   throw new Error("Could not find latest weekly schedule occurrence");
 }
 
+// Retain the internal export name for integrations built against 0.13.0.
+export const nextPstOccurrence = nextPacificOccurrence;
+
+export async function normalizePacificSchedules(env: Env, now = new Date()): Promise<void> {
+  const legacy = await env.DB.prepare("SELECT * FROM group_schedules WHERE timezone = 'PST' AND deleted_at IS NULL").all<Schedule>();
+  for (const row of legacy.results) {
+    const next = row.enabled ? nextPacificOccurrence(row.time_pst as string, JSON.parse(row.weekdays_json) as number[], now) : null;
+    // Convert once, protecting concurrent edits and cron snapshots. Historical
+    // occurrences and active execution leases retain their original records.
+    await env.DB.prepare(`UPDATE group_schedules SET timezone=?1,next_run_at=?2,revision=revision+1,updated_at=${NOW}
+      WHERE id=?3 AND revision=?4 AND timezone=?5 AND next_run_at IS ?6 AND deleted_at IS NULL`)
+      .bind(PACIFIC_TIMEZONE, next, row.id, row.revision, row.timezone, row.next_run_at).run();
+  }
+}
+
 async function scheduleRow(env: Env, scheduleId: string): Promise<Schedule> {
+  await normalizePacificSchedules(env);
   const row = await env.DB.prepare(`SELECT s.*, g.name AS group_name,
     (SELECT count(*) FROM job_group_members m WHERE m.group_id=s.group_id) AS group_job_count
     FROM group_schedules s JOIN job_groups g ON g.id=s.group_id
@@ -56,11 +102,13 @@ async function scheduleDto(env: Env, row: Schedule): Promise<JsonRecord> {
   const last = await env.DB.prepare("SELECT status,message FROM schedule_runs WHERE schedule_id=?1 ORDER BY scheduled_for DESC LIMIT 1").bind(row.id).first<{ status: string; message: string | null }>();
   const dates = await env.DB.prepare("SELECT max(submitted_at) AS submitted,max(rendered_at) AS rendered FROM schedule_runs WHERE schedule_id=?1").bind(row.id).first<{ submitted: string | null; rendered: string | null }>();
   return { schedule_id: row.id, group_id: row.group_id, group_name: row.group_name, group_job_count: row.group_job_count,
-    enabled: row.enabled === 1, draft: row.draft === 1, time: row.time_pst, weekdays: JSON.parse(row.weekdays_json), timezone: "PST", utc_offset_minutes: -480,
+    enabled: row.enabled === 1, draft: row.draft === 1, time: row.time_pst, weekdays: JSON.parse(row.weekdays_json), timezone: PACIFIC_TIMEZONE,
+    utc_offset_minutes: pacificOffsetMinutes(row.next_run_at ? new Date(row.next_run_at) : new Date()),
     next_run_utc: row.next_run_at, revision: row.revision, created_utc: row.created_at, updated_utc: row.updated_at,
     last_submitted_utc: dates?.submitted ?? null, last_rendered_utc: dates?.rendered ?? null, last_run_status: last?.status ?? null, last_message: last?.message ?? null };
 }
 export async function listGroupSchedules(env: Env): Promise<JsonRecord[]> {
+  await normalizePacificSchedules(env);
   await reconcileScheduleRuns(env);
   const result = await env.DB.prepare(`SELECT s.*,g.name AS group_name,
     (SELECT count(*) FROM job_group_members m WHERE m.group_id=s.group_id) AS group_job_count
@@ -69,11 +117,12 @@ export async function listGroupSchedules(env: Env): Promise<JsonRecord[]> {
   return Promise.all(result.results.map(row => scheduleDto(env, row)));
 }
 export async function enrollGroupSchedule(env: Env, data: JsonRecord): Promise<JsonRecord> {
+  await normalizePacificSchedules(env);
   const groupId = identifier(data, "group_id");
   const id = crypto.randomUUID();
-  const result = await env.DB.prepare(`INSERT INTO group_schedules(id,group_id,created_at,updated_at)
-    SELECT ?1,id,${NOW},${NOW} FROM job_groups WHERE id=?2 AND deleted_at IS NULL
-    ON CONFLICT(group_id) DO UPDATE SET deleted_at=NULL,enabled=0,draft=1,time_pst=NULL,weekdays_json='[]',next_run_at=NULL,
+  const result = await env.DB.prepare(`INSERT INTO group_schedules(id,group_id,created_at,updated_at,timezone)
+    SELECT ?1,id,${NOW},${NOW},'America/Los_Angeles' FROM job_groups WHERE id=?2 AND deleted_at IS NULL
+    ON CONFLICT(group_id) DO UPDATE SET deleted_at=NULL,enabled=0,draft=1,time_pst=NULL,weekdays_json='[]',next_run_at=NULL,timezone='America/Los_Angeles',
       revision=group_schedules.revision+1,updated_at=${NOW} WHERE group_schedules.deleted_at IS NOT NULL`).bind(id, groupId).run();
   const row = await env.DB.prepare("SELECT id FROM group_schedules WHERE group_id=?1 AND deleted_at IS NULL").bind(groupId).first<{ id: string }>();
   if (!row) throw new HttpError(404, "group_not_found", "The render group no longer exists.");
@@ -86,7 +135,7 @@ export async function updateGroupSchedule(env: Env, id: string, data: JsonRecord
   const clock = data.time === undefined ? row.time_pst : time(data.time);
   const weekdays = data.weekdays === undefined ? JSON.parse(row.weekdays_json) as number[] : days(data.weekdays);
   if (data.enabled && (!clock || !weekdays.length)) throw new HttpError(400, "schedule_incomplete", "Choose a time and at least one weekday before submitting.");
-  const next = data.enabled ? nextPstOccurrence(clock as string, weekdays, new Date()) : null;
+  const next = data.enabled ? nextPacificOccurrence(clock as string, weekdays, new Date()) : null;
   const result = await env.DB.batch([
     env.DB.prepare(`UPDATE group_schedules SET enabled=?1,draft=CASE WHEN ?2 IS NULL THEN 1 ELSE 0 END,time_pst=?2,weekdays_json=?3,next_run_at=?4,revision=revision+1,updated_at=${NOW}
       WHERE id=?5 AND revision=?6 AND deleted_at IS NULL AND EXISTS(SELECT 1 FROM job_groups WHERE id=group_id AND deleted_at IS NULL)`)
@@ -99,6 +148,7 @@ export async function updateGroupSchedule(env: Env, id: string, data: JsonRecord
   return scheduleDto(env, await scheduleRow(env, id));
 }
 export async function deleteGroupSchedule(env: Env, id: string, data: JsonRecord): Promise<JsonRecord> {
+  await normalizePacificSchedules(env);
   const revision = requiredInteger(data, "expected_revision", 1, Number.MAX_SAFE_INTEGER);
   const result = await env.DB.batch([
     env.DB.prepare(`UPDATE group_schedules SET deleted_at=${NOW},updated_at=${NOW},enabled=0,next_run_at=NULL,revision=revision+1 WHERE id=?1 AND revision=?2 AND deleted_at IS NULL`).bind(id, revision),
@@ -132,20 +182,21 @@ export async function reconcileScheduleRuns(env: Env): Promise<void> {
 }
 
 export async function tickGroupSchedules(env: Env, now = new Date()): Promise<void> {
+  await normalizePacificSchedules(env, now);
   await reconcileScheduleRuns(env);
   await env.DB.prepare(`UPDATE schedule_runs SET status='skipped',finished_at=?1,message='No available scheduling worker within two-hour catch-up window'
     WHERE status='pending' AND scheduled_for<?2`).bind(now.toISOString(), new Date(now.getTime() - CATCHUP_MS).toISOString()).run();
   const due = await env.DB.prepare(`SELECT s.*,g.name AS group_name,0 AS group_job_count FROM group_schedules s JOIN job_groups g ON g.id=s.group_id
-    WHERE s.enabled=1 AND s.deleted_at IS NULL AND g.deleted_at IS NULL AND s.next_run_at<=?1 ORDER BY s.next_run_at LIMIT 100`).bind(now.toISOString()).all<Schedule>();
+    WHERE s.enabled=1 AND s.timezone='America/Los_Angeles' AND s.deleted_at IS NULL AND g.deleted_at IS NULL AND s.next_run_at<=?1 ORDER BY s.next_run_at LIMIT 100`).bind(now.toISOString()).all<Schedule>();
   for (const schedule of due.results) {
     const storedNext = schedule.next_run_at as string;
     // After an outage consider only the most recent due occurrence. This can
     // catch today's run within two hours without replaying earlier missed days.
-    const latest = latestPstOccurrence(schedule.time_pst as string, JSON.parse(schedule.weekdays_json) as number[], now);
+    const latest = latestPacificOccurrence(schedule.time_pst as string, JSON.parse(schedule.weekdays_json) as number[], now);
     const scheduled = latest > storedNext ? latest : storedNext;
-    const localDate = new Date(Date.parse(scheduled) - 8 * 3600000).toISOString().slice(0, 10);
+    const localDate = pacificDate(new Date(scheduled));
     const runId = `${schedule.id}_${localDate}`;
-    const next = nextPstOccurrence(schedule.time_pst as string, JSON.parse(schedule.weekdays_json) as number[], now);
+    const next = nextPacificOccurrence(schedule.time_pst as string, JSON.parse(schedule.weekdays_json) as number[], now);
     const expired = now.getTime() - Date.parse(scheduled) > CATCHUP_MS;
     const materializationToken = crypto.randomUUID();
     // Transactional guards snapshot exactly this occurrence and group. The

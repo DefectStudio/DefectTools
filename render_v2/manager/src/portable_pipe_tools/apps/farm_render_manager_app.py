@@ -87,7 +87,7 @@ from portable_pipe_tools.render_farm.rerender import (
 )
 from portable_pipe_tools.render_farm.render_time import format_render_time
 from portable_pipe_tools.render_farm.schedules import (
-    RenderSchedule, ScheduleRun, enroll_group_schedule, format_pst_timestamp,
+    RenderSchedule, ScheduleRun, enroll_group_schedule, format_pacific_timestamp,
     format_schedule_weekdays, get_schedule_runs, get_schedules, remove_schedule,
     set_schedule_enabled, submit_schedule, validate_schedule_time,
     validate_schedule_weekdays,
@@ -160,10 +160,10 @@ SCHEDULES_VIEW = "schedules"
 SCHEDULE_COLUMNS = (
     ListColumn("group", "Render Group", 190, stretch=True),
     ListColumn("status", "Schedule", 100),
-    ListColumn("time", "Time (PST)", 85),
+    ListColumn("time", "Time (Pacific)", 95),
     ListColumn("days", "Days", 170),
-    ListColumn("next", "Next Submission (PST)", 175),
-    ListColumn("last", "Last Rendered (PST)", 175),
+    ListColumn("next", "Next Submission (Pacific)", 175),
+    ListColumn("last", "Last Rendered (Pacific)", 175),
 )
 PACIFIC_STANDARD_TIME = timezone(timedelta(hours=-8), name="PST")
 PACIFIC_DAYLIGHT_TIME = timezone(timedelta(hours=-7), name="PDT")
@@ -933,7 +933,7 @@ class FarmRenderManagerApp:
         self.schedule_time_entry = ttk.Entry(frame, textvariable=self.schedule_time_var, width=10)
         self.schedule_time_entry.grid(row=1, column=0, sticky="w", pady=(5, 3))
         self.schedule_time_entry.bind("<Return>", lambda _event: self._submit_schedule())
-        ttk.Label(frame, text="24-hour HH:MM  |  Fixed PST (UTC-8 all year)",
+        ttk.Label(frame, text="24-hour HH:MM  |  Pacific time (PST/PDT, automatic DST)",
                   style="Panel.TLabel").grid(row=2, column=0, sticky="w", pady=(0, 17))
         ttk.Label(frame, text="Days of the week", style="Panel.TLabel").grid(row=3, column=0, sticky="w")
         days = ttk.Frame(frame, style="Panel.TFrame")
@@ -1015,10 +1015,10 @@ class FarmRenderManagerApp:
             self.details_title_var.set(f"Schedule - {schedule.group_name}")
             state = "Draft - choose a time and days, then Submit." if schedule.draft else (
                 "Active" if schedule.enabled else "Paused - Submit to resume.")
-            self.schedule_state_var.set(f"{state}\nNext submission: {format_pst_timestamp(schedule.next_run_utc)}")
+            self.schedule_state_var.set(f"{state}\nNext submission: {format_pacific_timestamp(schedule.next_run_utc)}")
             if draft is not None:
                 self.schedule_state_var.set("Unsaved changes. Submit to activate this time and these days.")
-        self.detail_count_var.set("Fixed PST / UTC-8")
+        self.detail_count_var.set("Pacific / PST-PDT")
         self._update_schedule_controls()
 
     def _set_schedules(self, schedules: Iterable[RenderSchedule]) -> None:
@@ -1039,8 +1039,8 @@ class FarmRenderManagerApp:
             state = "Draft" if schedule.draft else "Active" if schedule.enabled else "Paused"
             values = (schedule.group_name, state, schedule.time_pst or "--",
                       format_schedule_weekdays(schedule.weekdays),
-                      format_pst_timestamp(schedule.next_run_utc),
-                      format_pst_timestamp(schedule.last_rendered_utc))
+                      format_pacific_timestamp(schedule.next_run_utc),
+                      format_pacific_timestamp(schedule.last_rendered_utc))
             if self.schedule_tree.exists(schedule.schedule_id):
                 self.schedule_tree.item(schedule.schedule_id, values=values)
                 self.schedule_tree.move(schedule.schedule_id, "", index)
@@ -1048,7 +1048,7 @@ class FarmRenderManagerApp:
                 self.schedule_tree.insert("", "end", iid=schedule.schedule_id, values=values)
         self.list_count_var.set(f"{len(schedules)} groups  |  Shared across Managers")
         self.summary_var.set(f"Scheduled groups: {len(schedules)}    Active: {sum(s.enabled for s in schedules)}"
-                             "    Timezone: fixed PST (UTC-8)")
+                             "    Timezone: Pacific (PST/PDT)")
         if selected_id in visible_ids and self.schedule_tree.selection() != (selected_id,):
             self.schedule_tree.selection_set(selected_id)
         self._on_schedule_selected()
@@ -1087,18 +1087,18 @@ class FarmRenderManagerApp:
         if schedule is None:
             return
         current = next((s for s in self.all_schedules if s.schedule_id == schedule.schedule_id), schedule)
-        lines = [current.group_name, "All times are fixed PST (UTC-8 year-round).",
-                 f"Last submitted: {format_pst_timestamp(current.last_submitted_utc)}",
-                 f"Last rendered (all shots completed): {format_pst_timestamp(current.last_rendered_utc)}"]
+        lines = [current.group_name, "All times are Pacific local time (PST/PDT; daylight saving automatic).",
+                 f"Last submitted: {format_pacific_timestamp(current.last_submitted_utc)}",
+                 f"Last rendered (all shots completed): {format_pacific_timestamp(current.last_rendered_utc)}"]
         if current.last_message:
             lines.append(f"Latest result: {current.last_message}")
         runs = list(runs)
         if not runs:
             lines.extend(("", "No scheduled runs yet. Submit a time and weekdays to activate this group."))
         for run in runs:
-            lines.extend(("", f"{format_pst_timestamp(run.scheduled_for_utc)}  |  {run.status.upper()}",
-                          f"  Submitted: {format_pst_timestamp(run.submitted_utc)}",
-                          f"  Rendered:  {format_pst_timestamp(run.rendered_utc)}",
+            lines.extend(("", f"{format_pacific_timestamp(run.scheduled_for_utc)}  |  {run.status.upper()}",
+                          f"  Submitted: {format_pacific_timestamp(run.submitted_utc)}",
+                          f"  Rendered:  {format_pacific_timestamp(run.rendered_utc)}",
                           f"  Jobs: {run.submitted_job_count}/{run.source_job_count} submitted, "
                           f"{run.completed_job_count} completed, {run.failed_job_count} failed"))
             if run.message:
@@ -1412,7 +1412,7 @@ class FarmRenderManagerApp:
             self.schedule_list_frame.tkraise()
             self.schedule_editor_frame.tkraise()
             self.list_title_var.set("Scheduled Render Groups")
-            self.log_title_var.set("Scheduled Rendering - Output and History (PST)")
+            self.log_title_var.set("Scheduled Rendering - Output and History (Pacific)")
         elif mode == WORKERS_VIEW:
             self.worker_list_frame.tkraise()
             self.job_details_frame.tkraise()
