@@ -53,6 +53,7 @@ class WorkerV2UpdateTests(unittest.TestCase):
         self.app._cancel_listener_countdown = Mock()
         self.app._schedule_listener_check_now = Mock()
         self.app._finish_listener_stopped = Mock()
+        self.app._start_schedule_agent = Mock()
 
     def test_normal_open_checks_for_updates_without_starting_a_job(self):
         with tempfile.TemporaryDirectory() as temporary, \
@@ -96,6 +97,13 @@ class WorkerV2UpdateTests(unittest.TestCase):
     def test_periodic_update_waits_until_render_has_finished(self):
         self.app._active_stage = WorkerStage.RENDERING
         self.app._listener_state.job_running = True
+        self.app._run_background = Mock()
+        self.app._run_periodic_update_check()
+        self.app._run_background.assert_not_called()
+        self.app.root.after.assert_called_once_with(120_000, self.app._run_periodic_update_check)
+
+    def test_periodic_update_waits_for_scheduled_batch_preflight_or_submission(self):
+        self.app._schedule_agent = SimpleNamespace(is_busy=True)
         self.app._run_background = Mock()
         self.app._run_periodic_update_check()
         self.app._run_background.assert_not_called()

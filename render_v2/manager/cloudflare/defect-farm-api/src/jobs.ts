@@ -1601,6 +1601,7 @@ export async function rerenderJob(
   env: Env,
   sourceJobId: string,
   data: JsonRecord,
+  schedule?: { runId: string; workerId: string; leaseToken: string },
 ): Promise<{ created: boolean; row: JobRow; payload: JsonRecord; sourceDeleted: boolean; groupId: string | null; groupMember: boolean }> {
   const requestId = safeIdentifier(requiredString(data, "request_id", 128), "request_id");
   const expectedRevision = requiredInteger(data, "expected_revision", 0, Number.MAX_SAFE_INTEGER);
@@ -1680,7 +1681,19 @@ export async function rerenderJob(
     normalized.submittedAt, normalized.submittedBy, normalized.submittedUser,
     normalized.payloadJson, sourceJobId, expectedRevision, requestId,
     scope.directory, scope.prefix, fingerprint, groupId,
+    ...(schedule ? [schedule.runId, schedule.workerId, schedule.leaseToken] : []),
   ];
+  // This predicate runs in the same atomic batch as insertion, group swap,
+  // receipt checkpoint, and old-source deletion. A stale executor cannot pass
+  // an earlier HTTP check and then mutate jobs after losing its run lease.
+  const scheduleGuard = schedule ? `AND EXISTS (
+    SELECT 1 FROM schedule_runs sr JOIN group_schedules ss ON ss.id=sr.schedule_id JOIN job_groups sg ON sg.id=sr.group_id
+    WHERE sr.id=?19 AND sr.worker_id=?20 AND sr.lease_token=?21 AND sr.lease_expires_at>unixepoch()
+      AND sr.status='executing' AND sr.group_id=?18 AND ss.enabled=1 AND ss.deleted_at IS NULL AND sg.deleted_at IS NULL
+      AND EXISTS(SELECT 1 FROM schedule_run_jobs sj WHERE sj.run_id=sr.id AND sj.source_job_id=?12
+        AND sj.source_revision=?13 AND sj.request_id=?14 AND sj.plan_json IS NOT NULL)
+      AND NOT EXISTS(SELECT 1 FROM schedule_run_jobs sj WHERE sj.run_id=sr.id AND sj.plan_json IS NULL)
+  )` : "";
   // The version check and insertion are one SQLite statement. Two Managers
   // cannot both pass the check before either one's reservation is visible.
   const results = await env.DB.batch([
@@ -1692,6 +1705,7 @@ export async function rerenderJob(
       ) SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'queued', ?7, ?8, ?9, ?10, ${NOW_SQL}, ?11
       FROM jobs AS source
       WHERE source.id = ?12 AND source.status = 'complete' AND source.revision = ?13
+        ${scheduleGuard}
         AND (?18 IS NULL OR EXISTS (
           SELECT 1 FROM job_group_members AS member
           JOIN job_groups AS folder ON folder.id = member.group_id
@@ -1745,6 +1759,22 @@ export async function rerenderJob(
           THEN json('group rerender source was not removed') ELSE 1 END AS verified
       `).bind(normalized.id, requestId, sourceJobId),
     ]),
+    ...(schedule ? [env.DB.prepare(`
+      UPDATE schedule_run_jobs SET new_job_id=?1,status='queued',
+        receipt_json=json_object('created',json('true'),'idempotent_replay',json('false'),
+          'job',json((SELECT payload_json FROM jobs WHERE id=?1)),
+          'source_deleted',json('true'),'group_id',?2,'group_member',json('true'))
+      WHERE run_id=?3 AND source_job_id=?4 AND request_id=?5 AND receipt_json IS NULL
+        AND EXISTS(SELECT 1 FROM jobs WHERE id=?1 AND json_extract(payload_json,'$.rerender_request_id')=?5)
+        AND NOT EXISTS(SELECT 1 FROM jobs WHERE id=?4)
+        AND EXISTS(SELECT 1 FROM schedule_runs sr JOIN group_schedules ss ON ss.id=sr.schedule_id JOIN job_groups sg ON sg.id=sr.group_id
+          WHERE sr.id=?3 AND sr.worker_id=?6 AND sr.lease_token=?7 AND sr.lease_expires_at>unixepoch()
+            AND sr.status='executing' AND sr.group_id=?2 AND ss.enabled=1 AND ss.deleted_at IS NULL AND sg.deleted_at IS NULL)
+    `).bind(normalized.id, groupId, schedule.runId, sourceJobId, requestId, schedule.workerId, schedule.leaseToken),
+    env.DB.prepare(`SELECT CASE WHEN EXISTS(SELECT 1 FROM jobs WHERE id=?1 AND json_extract(payload_json,'$.rerender_request_id')=?2)
+      AND NOT EXISTS(SELECT 1 FROM schedule_run_jobs WHERE run_id=?3 AND source_job_id=?4 AND new_job_id=?1 AND receipt_json IS NOT NULL)
+      THEN json('scheduled rerender receipt was not checkpointed') ELSE 1 END AS verified`)
+      .bind(normalized.id, requestId, schedule.runId, sourceJobId)] : []),
     env.DB.prepare(`
       INSERT INTO job_events (job_id, event_type, created_at, details_json)
       SELECT ?1, 'rerender_submitted', ${NOW_SQL},
@@ -1762,6 +1792,15 @@ export async function rerenderJob(
   }
   const raced = await priorRequest();
   if (raced) return replay(raced);
+  if (schedule) {
+    const live = await env.DB.prepare(`SELECT 1 AS ok FROM schedule_runs sr JOIN group_schedules ss ON ss.id=sr.schedule_id JOIN job_groups sg ON sg.id=sr.group_id
+      WHERE sr.id=?1 AND sr.worker_id=?2 AND sr.lease_token=?3 AND sr.lease_expires_at>unixepoch()
+        AND sr.status='executing' AND ss.enabled=1 AND ss.deleted_at IS NULL AND sg.deleted_at IS NULL`)
+      .bind(schedule.runId, schedule.workerId, schedule.leaseToken).first();
+    if (!live) throw new HttpError(409, "schedule_lease_lost", "This scheduled run lease expired, was replaced, or was canceled.");
+    const incomplete = await env.DB.prepare("SELECT 1 AS missing FROM schedule_run_jobs WHERE run_id=?1 AND plan_json IS NULL LIMIT 1").bind(schedule.runId).first();
+    if (incomplete) throw new HttpError(409, "schedule_plans_incomplete", "Save every source plan before submitting the first job.");
+  }
   const currentSource = await getJobRow(env, sourceJobId);
   if (currentSource.status !== "complete" || currentSource.revision !== expectedRevision) {
     throw new HttpError(409, "job_state_changed", "The source job changed before the rerender could be submitted.");

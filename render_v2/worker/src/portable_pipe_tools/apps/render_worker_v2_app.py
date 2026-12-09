@@ -46,6 +46,7 @@ from portable_pipe_tools.render_farm.cloud_queue import (
 from portable_pipe_tools.app_runtime import default_settings_path
 from portable_pipe_tools.apps.worker_project_list import WorkerProjectList
 from portable_pipe_tools.render_farm.company_connection import load_company_worker_connection
+from portable_pipe_tools.render_farm.scheduled_render_agent import ScheduledRenderAgent
 from portable_pipe_tools.render_farm.worker_setup import check_worker_setup
 from portable_pipe_tools.render_farm.engine_discovery import find_installed_unreal_editor
 from portable_pipe_tools.render_farm.registered_render import render_registered_job
@@ -272,6 +273,7 @@ class RenderWorkerV2App:
         self._disk_space_stop_reason: str | None = None
         self._listener_state = ContinuousWorkerState()
         self._listener_configuration: ListenerConfiguration | None = None
+        self._schedule_agent: ScheduledRenderAgent | None = None
         self._listener_after_id: str | None = None
         self._listener_seconds_remaining = 0
         self._listener_empty_checks = 0
@@ -720,15 +722,21 @@ class RenderWorkerV2App:
             or self._active_stage is not WorkerStage.WAITING
             or self._listener_state.stop_requested
             or self._listener_state.job_running
+            or (getattr(self, "_schedule_agent", None) is not None and self._schedule_agent.is_busy)
         ):
             self._schedule_periodic_update_check()
             return
 
         self._cancel_listener_countdown()
         repository_root = resolve_render_worker_repository_root()
+        schedule_agent = self._stop_schedule_agent()
+        def update_checkout():
+            if schedule_agent is not None:
+                schedule_agent.stop(wait=True)
+            return update_render_worker_checkout(repository_root)
         started = self._run_background(
             label="Periodic Render Worker update check",
-            work=lambda: update_render_worker_checkout(repository_root),
+            work=update_checkout,
             on_success=self._periodic_update_succeeded,
             on_error=self._periodic_update_failed,
         )
@@ -800,6 +808,7 @@ class RenderWorkerV2App:
             and not self._listener_state.stop_requested
             and self._listener_configuration is not None
         ):
+            self._start_schedule_agent()
             self._schedule_listener_check_now()
 
     def _cancel_periodic_update_check(self) -> None:
@@ -1157,6 +1166,7 @@ class RenderWorkerV2App:
         self._log(f"Job coordination: {coordination_message}")
         if configuration.dispatcher_client is not None:
             self._log(f"Worker-local D1 job spool: {heartbeat_root}")
+        self._start_schedule_agent()
         self._schedule_listener_check_now()
         if self._automatic_updates_enabled:
             self._schedule_periodic_update_check()
@@ -1242,6 +1252,7 @@ class RenderWorkerV2App:
             return
 
         self._stop_requested_remotely = remotely
+        self._stop_schedule_agent()
         if self._worker_heartbeat is not None:
             self._worker_heartbeat.request_stop()
         action = self._listener_state.request_stop()
@@ -1355,6 +1366,7 @@ class RenderWorkerV2App:
         self._schedule_listener_wait()
 
     def _stop_for_disk_space(self, error: Exception | str, *, job_check_finished=False) -> None:
+        self._stop_schedule_agent()
         self._disk_space_stop_reason = "Worker stopped: free disk space, then Start Worker to resume."
         self._log(f"Disk-space failure: {error}. Automatic retries are disabled until you restart the worker.")
         # Cancellation is in memory: a full control disk must not block stopping.
@@ -1413,6 +1425,7 @@ class RenderWorkerV2App:
             self._listener_after_id = None
 
     def _finish_listener_stopped(self) -> None:
+        self._stop_schedule_agent()
         stopped_remotely = self._stop_requested_remotely
         self._cancel_listener_countdown()
         self._cancel_periodic_update_check()
@@ -1436,6 +1449,36 @@ class RenderWorkerV2App:
             else "Automatic worker stopped."
         )
         self._stop_requested_remotely = False
+
+    def _start_schedule_agent(self) -> None:
+        """Separate process so GPU rendering cannot delay due group submission."""
+        if getattr(self, "_schedule_agent", None) is not None:
+            return
+        configuration = self._listener_configuration
+        if configuration is None or not self._listener_state.active or self._listener_state.stop_requested:
+            return
+        agent = ScheduledRenderAgent(self.settings_path, configuration.worker_name,
+                                     progress=self._log_queue.put)
+        self._schedule_agent = agent
+        def start():
+            try:
+                if (getattr(self, "_schedule_agent", None) is agent
+                        and self._listener_state.active and not self._listener_state.stop_requested
+                        and not self._closing and not self._restart_pending):
+                    agent.start()
+                    if (getattr(self, "_schedule_agent", None) is not agent
+                            or self._listener_state.stop_requested or self._closing):
+                        agent.stop()
+            except Exception as error:
+                self._log_queue.put(f"[Schedule] Companion unavailable: {error}")
+        Thread(target=start, name="schedule-start", daemon=True).start()
+
+    def _stop_schedule_agent(self):
+        agent = getattr(self, "_schedule_agent", None)
+        self._schedule_agent = None
+        if agent is not None:
+            agent.stop()
+        return agent
 
     def _stop_worker_heartbeat(self) -> None:
         heartbeat = self._worker_heartbeat
@@ -1882,6 +1925,7 @@ class RenderWorkerV2App:
             self._stop_worker()
             return
         if self._listener_state.active:
+            self._stop_schedule_agent()
             if self._worker_heartbeat is not None:
                 self._worker_heartbeat.request_stop()
             action = self._listener_state.request_stop()
@@ -1917,6 +1961,7 @@ class RenderWorkerV2App:
 
         self._closing = True
         self._exit_code = exit_code
+        self._stop_schedule_agent()
         self._stop_worker_heartbeat()
         if self._poll_after_id is not None:
             self.root.after_cancel(self._poll_after_id)

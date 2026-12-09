@@ -2,6 +2,7 @@
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "defect-farm-api-v2",
   "main": "src/index.ts",
+  "triggers": {"crons": ["* * * * *"]},
   "compatibility_date": "2026-08-18",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,

@@ -30,9 +30,10 @@ import {
 import type { JsonRecord } from "./types";
 import { createProject, listProjects, updateProject } from "./projects";
 import { createJobGroup, dissolveJobGroup, listJobGroups, removeJobsFromGroups, renameJobGroup } from "./job-groups";
+import { claimScheduleRun, deleteGroupSchedule, enrollGroupSchedule, finishScheduleRun, getScheduleRun, heartbeatScheduleRun, listGroupSchedules, listScheduleRuns, rerenderScheduleJob, saveSchedulePlan, tickGroupSchedules, updateGroupSchedule } from "./schedules";
 
 const SERVICE_NAME = "defect-farm-api-v2";
-const SERVICE_VERSION = "0.12.0";
+const SERVICE_VERSION = "0.13.0";
 const API_ROOT = "/api/v1";
 
 function requestId(request: Request): string {
@@ -65,7 +66,7 @@ async function handleRequest(
         api_version: env.API_VERSION,
         environment: env.ENVIRONMENT,
         database: "connected",
-        features: { vram_plus_claims: true, job_controls: true, requeue_clears_blacklist: true, stale_worker_removal: true, next_version_rerender: true, job_groups: true, group_rerender_replace: true },
+        features: { vram_plus_claims: true, job_controls: true, requeue_clears_blacklist: true, stale_worker_removal: true, next_version_rerender: true, job_groups: true, group_rerender_replace: true, scheduled_groups: true },
       },
       200,
       id,
@@ -122,6 +123,53 @@ async function handleRequest(
     }
     const result = await dissolveJobGroup(env, groupId, body);
     return jsonResponse({ ok: true, ...result, idempotent_replay: !result.deleted }, 200, id);
+  }
+
+  if (path === `${API_ROOT}/group-schedules` && request.method === "GET") {
+    requireRole(request, env, ["manager", "viewer"]);
+    return jsonResponse({ ok: true, schedules: await listGroupSchedules(env) }, 200, id);
+  }
+  if (path === `${API_ROOT}/group-schedules` && request.method === "POST") {
+    requireRole(request, env, ["manager"]);
+    const result = await enrollGroupSchedule(env, await readJsonObject(request));
+    return jsonResponse({ ok: true, ...result }, result.created ? 201 : 200, id);
+  }
+  const schedulePath = new RegExp(`^${API_ROOT}/group-schedules/([^/]+)(/runs)?$`).exec(path);
+  if (schedulePath) {
+    const scheduleId = safeIdentifier(decodedPathSegment(schedulePath[1] ?? ""), "schedule_id");
+    if (request.method === "GET" && schedulePath[2]) {
+      requireRole(request, env, ["manager", "viewer"]);
+      const limit = Number(url.searchParams.get("limit") ?? "50");
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new HttpError(400, "invalid_limit", "limit must be between 1 and 100.");
+      return jsonResponse({ ok: true, runs: await listScheduleRuns(env, scheduleId, limit) }, 200, id);
+    }
+    if (!schedulePath[2] && ["PUT", "DELETE"].includes(request.method)) {
+      requireRole(request, env, ["manager"]);
+      const body = await readJsonObject(request);
+      return request.method === "PUT"
+        ? jsonResponse({ ok: true, schedule: await updateGroupSchedule(env, scheduleId, body) }, 200, id)
+        : jsonResponse({ ok: true, ...await deleteGroupSchedule(env, scheduleId, body) }, 200, id);
+    }
+  }
+  if (path === `${API_ROOT}/schedule-runs/claim` && request.method === "POST") {
+    requireRole(request, env, ["worker"]);
+    return jsonResponse({ ok: true, ...await claimScheduleRun(env, await readJsonObject(request)) }, 200, id);
+  }
+  const runPath = new RegExp(`^${API_ROOT}/schedule-runs/([^/]+)(?:/(heartbeat|plans|finish|jobs/([^/]+)/rerender))?$`).exec(path);
+  if (runPath) {
+    requireRole(request, env, ["worker"]);
+    const runId = safeIdentifier(decodedPathSegment(runPath[1] ?? ""), "run_id");
+    const action = runPath[2];
+    if (request.method === "GET" && !action) return jsonResponse({ ok: true, run: await getScheduleRun(env, runId, { worker_id: url.searchParams.get("worker_id"), lease_token: url.searchParams.get("lease_token") }) }, 200, id);
+    if (request.method === "POST" && action) {
+      const body = await readJsonObject(request);
+      if (action === "heartbeat") return jsonResponse({ ok: true, ...await heartbeatScheduleRun(env, runId, body) }, 200, id);
+      if (action === "plans") return jsonResponse({ ok: true, ...await saveSchedulePlan(env, runId, body) }, 200, id);
+      if (action === "finish") return jsonResponse({ ok: true, run: await finishScheduleRun(env, runId, body) }, 200, id);
+      const sourceId = safeIdentifier(decodedPathSegment(runPath[3] ?? ""), "source_job_id");
+      const result = await rerenderScheduleJob(env, runId, sourceId, body);
+      return jsonResponse({ ok: true, ...result }, result.created ? 201 : 200, id);
+    }
   }
 
   if (request.method === "POST" && path === `${API_ROOT}/jobs`) {
@@ -370,6 +418,9 @@ function errorBody(error: HttpError, id: string): JsonRecord {
 }
 
 export default {
+  async scheduled(_controller, env): Promise<void> {
+    await tickGroupSchedules(env);
+  },
   async fetch(request, env): Promise<Response> {
     const id = requestId(request);
     try {

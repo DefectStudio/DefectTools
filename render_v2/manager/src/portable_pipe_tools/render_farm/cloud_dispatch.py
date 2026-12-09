@@ -506,6 +506,96 @@ class DispatcherClient:
             "POST", "/api/v1/job-groups/remove-jobs", body={"job_ids": job_ids}
         )
 
+    def list_schedules(self) -> list[dict[str, Any]]:
+        response = self._request("GET", "/api/v1/group-schedules")
+        schedules = response.get("schedules")
+        if not isinstance(schedules, list) or not all(isinstance(item, dict) for item in schedules):
+            raise DispatcherError("Scheduled group list response was invalid.")
+        return schedules
+
+    def enroll_group_schedule(self, group_id: str) -> dict[str, Any]:
+        if not isinstance(group_id, str) or not group_id.strip():
+            raise ValueError("A render group ID is required")
+        return self._request("POST", "/api/v1/group-schedules", body={"group_id": group_id})
+
+    def update_schedule(
+        self, schedule_id: str, *, expected_revision: int,
+        time_pst: str | None = None, weekdays: list[int] | None = None,
+        enabled: bool | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"expected_revision": expected_revision}
+        if time_pst is not None:
+            body["time"] = time_pst
+        if weekdays is not None:
+            body["weekdays"] = weekdays
+        if enabled is not None:
+            body["enabled"] = enabled
+        return self._request(
+            "PUT", f"/api/v1/group-schedules/{quote(schedule_id, safe='')}", body=body,
+        )
+
+    def delete_schedule(self, schedule_id: str, *, expected_revision: int) -> dict[str, Any]:
+        return self._request(
+            "DELETE", f"/api/v1/group-schedules/{quote(schedule_id, safe='')}",
+            body={"expected_revision": expected_revision},
+        )
+
+    def list_schedule_runs(self, schedule_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
+        response = self._request(
+            "GET", f"/api/v1/group-schedules/{quote(schedule_id, safe='')}/runs", query={"limit": limit},
+        )
+        runs = response.get("runs")
+        if not isinstance(runs, list) or not all(isinstance(item, dict) for item in runs):
+            raise DispatcherError("Scheduled rendering history response was invalid.")
+        return runs
+
+    def claim_schedule_run(self, worker_id: str, projects: list[str]) -> dict[str, Any]:
+        return self._request(
+            "POST", "/api/v1/schedule-runs/claim", body={"worker_id": worker_id, "projects": projects},
+        )
+
+    def heartbeat_schedule_run(self, run_id: str, worker_id: str, lease_token: str) -> dict[str, Any]:
+        return self._request(
+            "POST", f"/api/v1/schedule-runs/{quote(run_id, safe='')}/heartbeat",
+            body=self._lease_body(worker_id, lease_token),
+        )
+
+    def save_schedule_run_plan(
+        self, run_id: str, *, worker_id: str, lease_token: str,
+        source_job_id: str, plan: dict[str, Any],
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST", f"/api/v1/schedule-runs/{quote(run_id, safe='')}/plans",
+            body=self._lease_body(worker_id, lease_token, source_job_id=source_job_id, plan=plan),
+        )
+
+    def get_schedule_run(self, run_id: str, *, worker_id: str, lease_token: str) -> dict[str, Any]:
+        return self._request(
+            "GET", f"/api/v1/schedule-runs/{quote(run_id, safe='')}",
+            query={"worker_id": worker_id, "lease_token": lease_token},
+        )
+
+    def rerender_schedule_run_job(
+        self, run_id: str, source_job_id: str, *, worker_id: str, lease_token: str,
+        job: dict[str, Any], request_id: str, expected_revision: int,
+        replace_source_group_id: str,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST", f"/api/v1/schedule-runs/{quote(run_id, safe='')}/jobs/{quote(source_job_id, safe='')}/rerender",
+            body=self._lease_body(
+                worker_id, lease_token, job=job, request_id=request_id,
+                expected_revision=expected_revision, replace_source_group_id=replace_source_group_id,
+            ),
+        )
+
+    def finish_schedule_run(
+        self, run_id: str, *, worker_id: str, lease_token: str, outcome: str, message: str = "",
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST", f"/api/v1/schedule-runs/{quote(run_id, safe='')}/finish",
+            body=self._lease_body(worker_id, lease_token, outcome=outcome, message=message),
+        )
+
     def get_job(self, job_id: str) -> dict[str, Any]:
         return self._request("GET", f"/api/v1/jobs/{quote(job_id, safe='')}")
 

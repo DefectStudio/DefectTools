@@ -11,6 +11,7 @@ from portable_pipe_tools.render_farm.get_all_render_jobs import (
 )
 from portable_pipe_tools.render_farm.render_job import RenderJob
 from portable_pipe_tools.render_farm.job_groups import JobGroup
+from portable_pipe_tools.render_farm.schedules import RenderSchedule
 from portable_pipe_tools.render_farm.workers import (
     WorkerRecord,
     list_render_workers,
@@ -32,6 +33,7 @@ class AutoRefreshResult:
     error: Exception | None = None
     groups: tuple[JobGroup, ...] | None = None
     generation: int | None = None
+    schedules: tuple[RenderSchedule, ...] | None = None
 
 
 class AutoRefreshWorker:
@@ -45,6 +47,7 @@ class AutoRefreshWorker:
         snapshot_loader: SnapshotLoader | None = None,
         groups_loader: Callable[[], list[JobGroup]] | None = None,
         generation_provider: Callable[[], int] | None = None,
+        schedules_loader: Callable[[], list[RenderSchedule]] | None = None,
     ) -> None:
         if interval_seconds <= 0:
             raise ValueError("Auto-refresh interval must be greater than zero")
@@ -54,6 +57,7 @@ class AutoRefreshWorker:
         self.snapshot_loader = snapshot_loader
         self.groups_loader = groups_loader
         self.generation_provider = generation_provider
+        self.schedules_loader = schedules_loader
         self._stop_event = Event()
         self._state_lock = Lock()
         self._thread: Thread | None = None
@@ -106,6 +110,7 @@ class AutoRefreshWorker:
                 jobs = tuple(loaded_jobs)
                 workers = tuple(loaded_workers)
                 groups = tuple(self.groups_loader()) if self.groups_loader else None
+                schedules = tuple(self.schedules_loader()) if self.schedules_loader else None
             except Exception as error:
                 result = AutoRefreshResult(
                     repository_path=repository_path,
@@ -119,5 +124,6 @@ class AutoRefreshWorker:
                     workers=workers,
                     groups=groups,
                     generation=generation,
+                    schedules=schedules,
                 )
             self.result_queue.put(result)

@@ -18,6 +18,7 @@
     "test:rerender": "node scripts/test-rerender.mjs",
     "test:job-groups": "node scripts/test-job-groups.mjs",
     "test:group-rerender": "node scripts/test-group-rerender.mjs",
+    "test:schedules": "node scripts/test-schedules.mjs",
     "types": "wrangler types",
     "types:check": "wrangler types --check"
   },

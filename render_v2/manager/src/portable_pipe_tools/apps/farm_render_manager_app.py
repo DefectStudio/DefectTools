@@ -86,6 +86,12 @@ from portable_pipe_tools.render_farm.rerender import (
     submit_next_version_rerender,
 )
 from portable_pipe_tools.render_farm.render_time import format_render_time
+from portable_pipe_tools.render_farm.schedules import (
+    RenderSchedule, ScheduleRun, enroll_group_schedule, format_pst_timestamp,
+    format_schedule_weekdays, get_schedule_runs, get_schedules, remove_schedule,
+    set_schedule_enabled, submit_schedule, validate_schedule_time,
+    validate_schedule_weekdays,
+)
 from portable_pipe_tools.render_farm.sort_render_jobs import (
     default_sort_descending,
     sort_render_jobs,
@@ -150,6 +156,15 @@ JobSelectionKey = tuple[str, str]
 WorkerSelectionKey = tuple[str, str, str]
 JOBS_VIEW = "jobs"
 WORKERS_VIEW = "workers"
+SCHEDULES_VIEW = "schedules"
+SCHEDULE_COLUMNS = (
+    ListColumn("group", "Render Group", 190, stretch=True),
+    ListColumn("status", "Schedule", 100),
+    ListColumn("time", "Time (PST)", 85),
+    ListColumn("days", "Days", 170),
+    ListColumn("next", "Next Submission (PST)", 175),
+    ListColumn("last", "Last Rendered (PST)", 175),
+)
 PACIFIC_STANDARD_TIME = timezone(timedelta(hours=-8), name="PST")
 PACIFIC_DAYLIGHT_TIME = timezone(timedelta(hours=-7), name="PDT")
 RENDER_TIME_REFRESH_MILLISECONDS = 1_000
@@ -295,6 +310,20 @@ class FarmRenderManagerApp:
         self.view_mode = JOBS_VIEW
         self.all_jobs: list[RenderJob] = []
         self.all_job_groups: list[JobGroup] = []
+        self.all_schedules: list[RenderSchedule] = []
+        self._editing_schedule: RenderSchedule | None = None
+        self._schedule_editor_dirty = False
+        self._schedule_editor_loading = False
+        self._schedule_editor_drafts: dict[str, tuple[RenderSchedule, str, tuple[int, ...]]] = {}
+        self._schedule_last_selected_id: str | None = None
+        self._schedule_busy = False
+        self._schedule_history_busy = False
+        self._schedule_history_pending: RenderSchedule | None = None
+        self._schedule_results: Queue[tuple[str, Any, Exception | None, Callable]] = Queue()
+        self._schedule_after_id: str | None = None
+        self.schedule_time_var = tk.StringVar(value="23:00")
+        self.schedule_day_vars = [tk.BooleanVar(value=True) for _ in range(7)]
+        self.schedule_state_var = tk.StringVar(value="Select a render group to set its schedule.")
         self._groups_by_item: dict[str, JobGroup] = {}
         self._open_job_groups = load_saved_open_job_groups(self.settings_path)
         self._job_groups_generation = 0
@@ -324,6 +353,7 @@ class FarmRenderManagerApp:
             interval_seconds=refresh_interval_minutes * 60,
             snapshot_loader=self._load_manager_snapshot,
             groups_loader=self._load_shared_job_groups,
+            schedules_loader=self._load_shared_schedules,
             generation_provider=lambda: self._job_groups_generation,
         )
 
@@ -335,6 +365,7 @@ class FarmRenderManagerApp:
         if self.auto_refresh_var.get():
             self.auto_refresh_worker.start()
         self._schedule_auto_refresh_poll()
+        self._schedule_after_id = self.root.after(100, self._poll_schedule_results)
         if prompt_on_startup:
             self.root.after_idle(self._initialize_repository)
 
@@ -347,6 +378,7 @@ class FarmRenderManagerApp:
         self.root.option_add("*Font", ("Segoe UI", 9))
 
         style.configure("App.TFrame", background=WINDOW_BACKGROUND)
+        style.configure("Panel.TLabel", background=PANEL_BACKGROUND, foreground=TEXT_COLOR)
         style.configure("Toolbar.TFrame", background=TOOLBAR_BACKGROUND)
         style.configure("Panel.TFrame", background=PANEL_BACKGROUND)
         style.configure("PanelHeader.TFrame", background=PANEL_HEADER)
@@ -622,11 +654,22 @@ class FarmRenderManagerApp:
         self.worker_list_frame.grid(row=0, column=0, sticky="nsew")
         self.worker_list_frame.columnconfigure(0, weight=1)
         self.worker_list_frame.rowconfigure(0, weight=1)
+        self.schedule_list_frame = ttk.Frame(jobs_content, style="Panel.TFrame")
+        self.schedule_list_frame.grid(row=0, column=0, sticky="nsew")
+        self.schedule_list_frame.columnconfigure(0, weight=1)
+        self.schedule_list_frame.rowconfigure(0, weight=1)
 
         self._build_job_list(self.job_list_frame)
         self._build_worker_list(self.worker_list_frame)
+        self._build_schedule_list(self.schedule_list_frame)
         self.job_list_frame.tkraise()
-        self._build_job_detail_list(details_content)
+        self.job_details_frame = ttk.Frame(details_content, style="Panel.TFrame")
+        self.job_details_frame.grid(row=0, column=0, sticky="nsew")
+        self.job_details_frame.columnconfigure(0, weight=1)
+        self.job_details_frame.rowconfigure(0, weight=1)
+        self._build_job_detail_list(self.job_details_frame)
+        self._build_schedule_editor(details_content)
+        self.job_details_frame.tkraise()
         self._build_log_panel(log_container)
         self._build_status_bar(outer)
 
@@ -703,6 +746,11 @@ class FarmRenderManagerApp:
             self._on_auto_refresh_interval_selected,
         )
 
+        self.schedule_toggle_button = ttk.Button(
+            toolbar, text="Schedule", style="Deadline.TButton",
+            command=self._toggle_schedule_view,
+        )
+        self.schedule_toggle_button.grid(row=0, column=8, sticky="e", padx=(8, 0))
         self.view_toggle_button = ttk.Button(
             toolbar,
             text="Workers",
@@ -711,7 +759,7 @@ class FarmRenderManagerApp:
         )
         self.view_toggle_button.grid(
             row=0,
-            column=8,
+            column=9,
             sticky="e",
             padx=(8, 12),
         )
@@ -867,6 +915,295 @@ class FarmRenderManagerApp:
             command=self._rerender_selected_group,
         )
         self._rerender_group_menu_index = int(self.group_context_menu.index("end"))
+        self.group_context_menu.add_command(
+            label="Send Group to Scheduled Rendering",
+            command=self._send_group_to_schedule,
+        )
+        self._schedule_group_menu_index = int(self.group_context_menu.index("end"))
+
+    def _build_schedule_list(self, parent: ttk.Frame) -> None:
+        self.schedule_tree = self._create_tree(parent, SCHEDULE_COLUMNS, selectmode="browse")
+        self.schedule_tree.bind("<<TreeviewSelect>>", self._on_schedule_selected)
+
+    def _build_schedule_editor(self, parent: ttk.Frame) -> None:
+        frame = self.schedule_editor_frame = ttk.Frame(parent, style="Panel.TFrame", padding=16)
+        frame.grid(row=0, column=0, sticky="nsew")
+        frame.columnconfigure(0, weight=1)
+        ttk.Label(frame, text="Time", style="Panel.TLabel").grid(row=0, column=0, sticky="w")
+        self.schedule_time_entry = ttk.Entry(frame, textvariable=self.schedule_time_var, width=10)
+        self.schedule_time_entry.grid(row=1, column=0, sticky="w", pady=(5, 3))
+        self.schedule_time_entry.bind("<Return>", lambda _event: self._submit_schedule())
+        ttk.Label(frame, text="24-hour HH:MM  |  Fixed PST (UTC-8 all year)",
+                  style="Panel.TLabel").grid(row=2, column=0, sticky="w", pady=(0, 17))
+        ttk.Label(frame, text="Days of the week", style="Panel.TLabel").grid(row=3, column=0, sticky="w")
+        days = ttk.Frame(frame, style="Panel.TFrame")
+        days.grid(row=4, column=0, sticky="w", pady=(7, 17))
+        self.schedule_day_buttons = []
+        for index, name in enumerate(("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")):
+            button = ttk.Checkbutton(days, text=name, variable=self.schedule_day_vars[index],
+                                     style="Deadline.TCheckbutton")
+            button.grid(row=index // 4, column=index % 4, sticky="w", padx=(0, 12), pady=3)
+            self.schedule_day_buttons.append(button)
+        buttons = ttk.Frame(frame, style="Panel.TFrame")
+        buttons.grid(row=5, column=0, sticky="w")
+        self.schedule_submit_button = ttk.Button(buttons, text="Submit", style="Deadline.TButton",
+                                                command=self._submit_schedule)
+        self.schedule_submit_button.grid(row=0, column=0, padx=(0, 7))
+        self.schedule_pause_button = ttk.Button(buttons, text="Pause", style="Deadline.TButton",
+                                               command=self._pause_schedule)
+        self.schedule_pause_button.grid(row=0, column=1, padx=(0, 7))
+        self.schedule_remove_button = ttk.Button(buttons, text="Remove", style="Deadline.TButton",
+                                                command=self._remove_schedule)
+        self.schedule_remove_button.grid(row=0, column=2)
+        ttk.Label(frame, textvariable=self.schedule_state_var, style="Panel.TLabel", wraplength=345,
+                  justify="left").grid(row=6, column=0, sticky="nw", pady=(15, 8))
+        ttk.Label(frame, text="An updated Worker must be listening with access to this group's Dropbox "
+                  "outputs. The Manager can be closed. Time controls submission; rendering starts "
+                  "when workers are available.", style="Panel.TLabel", wraplength=345,
+                  justify="left").grid(row=7, column=0, sticky="nw")
+        self.schedule_time_var.trace_add("write", self._schedule_editor_changed)
+        for variable in self.schedule_day_vars:
+            variable.trace_add("write", self._schedule_editor_changed)
+        self._update_schedule_controls()
+
+    def _schedule_editor_changed(self, *_args: Any) -> None:
+        if not self._schedule_editor_loading and self._editing_schedule is not None:
+            self._schedule_editor_dirty = True
+            self.schedule_state_var.set("Unsaved changes. Submit to activate this time and these days.")
+
+    def _update_schedule_controls(self) -> None:
+        editable = self._editing_schedule is not None and self.dispatcher_client is not None and not self._schedule_busy
+        for widget in (self.schedule_time_entry, self.schedule_submit_button,
+                       self.schedule_remove_button, *self.schedule_day_buttons):
+            widget.configure(state="normal" if editable else "disabled")
+        self.schedule_pause_button.configure(state="normal" if editable and self._editing_schedule.enabled else "disabled")
+
+    def _set_schedule_editor(self, schedule: RenderSchedule | None, force: bool = False) -> None:
+        if (not force and schedule is not None and self._editing_schedule is not None
+                and schedule.schedule_id == self._editing_schedule.schedule_id and self._schedule_editor_dirty):
+            return
+        previous = self._editing_schedule
+        if (previous is not None and self._schedule_editor_dirty
+                and any(item.schedule_id == previous.schedule_id for item in self.all_schedules)):
+            self._schedule_editor_drafts[previous.schedule_id] = (
+                previous, self.schedule_time_var.get(),
+                tuple(index for index, variable in enumerate(self.schedule_day_vars) if variable.get()),
+            )
+        if force and schedule is not None:
+            self._schedule_editor_drafts.pop(schedule.schedule_id, None)
+        draft = self._schedule_editor_drafts.get(schedule.schedule_id) if schedule is not None else None
+        if draft is not None:
+            # Keep the revision the edits started from, so concurrent changes
+            # are rejected by the server rather than overwritten on Submit.
+            schedule, editor_time, editor_days = draft
+        else:
+            editor_time = schedule.time_pst if schedule and schedule.time_pst else "23:00"
+            editor_days = schedule.weekdays if schedule and not schedule.draft else tuple(range(7))
+        self._editing_schedule = schedule
+        self._schedule_editor_loading = True
+        try:
+            self.schedule_time_var.set(editor_time)
+            for index, variable in enumerate(self.schedule_day_vars):
+                variable.set(index in editor_days)
+        finally:
+            self._schedule_editor_loading = False
+        self._schedule_editor_dirty = draft is not None
+        if schedule is None:
+            self.details_title_var.set("Schedule - No Group Selected")
+            self.schedule_state_var.set("Right-click a group in Jobs and choose Send Group to Scheduled Rendering.")
+        else:
+            self.details_title_var.set(f"Schedule - {schedule.group_name}")
+            state = "Draft - choose a time and days, then Submit." if schedule.draft else (
+                "Active" if schedule.enabled else "Paused - Submit to resume.")
+            self.schedule_state_var.set(f"{state}\nNext submission: {format_pst_timestamp(schedule.next_run_utc)}")
+            if draft is not None:
+                self.schedule_state_var.set("Unsaved changes. Submit to activate this time and these days.")
+        self.detail_count_var.set("Fixed PST / UTC-8")
+        self._update_schedule_controls()
+
+    def _set_schedules(self, schedules: Iterable[RenderSchedule]) -> None:
+        schedules = list(schedules)
+        selected = self.schedule_tree.selection()
+        saved_ids = {schedule.schedule_id for schedule in self.all_schedules}
+        self._schedule_editor_drafts = {
+            identifier: draft for identifier, draft in self._schedule_editor_drafts.items() if identifier in saved_ids
+        }
+        if self._schedule_last_selected_id not in saved_ids:
+            self._schedule_last_selected_id = None
+        selected_id = selected[0] if selected else self._schedule_last_selected_id
+        visible_ids = {schedule.schedule_id for schedule in schedules}
+        for item in self.schedule_tree.get_children():
+            if item not in visible_ids:
+                self.schedule_tree.delete(item)
+        for index, schedule in enumerate(schedules):
+            state = "Draft" if schedule.draft else "Active" if schedule.enabled else "Paused"
+            values = (schedule.group_name, state, schedule.time_pst or "--",
+                      format_schedule_weekdays(schedule.weekdays),
+                      format_pst_timestamp(schedule.next_run_utc),
+                      format_pst_timestamp(schedule.last_rendered_utc))
+            if self.schedule_tree.exists(schedule.schedule_id):
+                self.schedule_tree.item(schedule.schedule_id, values=values)
+                self.schedule_tree.move(schedule.schedule_id, "", index)
+            else:
+                self.schedule_tree.insert("", "end", iid=schedule.schedule_id, values=values)
+        self.list_count_var.set(f"{len(schedules)} groups  |  Shared across Managers")
+        self.summary_var.set(f"Scheduled groups: {len(schedules)}    Active: {sum(s.enabled for s in schedules)}"
+                             "    Timezone: fixed PST (UTC-8)")
+        if selected_id in visible_ids and self.schedule_tree.selection() != (selected_id,):
+            self.schedule_tree.selection_set(selected_id)
+        self._on_schedule_selected()
+
+    def _on_schedule_selected(self, _event: Any = None) -> None:
+        if self.view_mode != SCHEDULES_VIEW:
+            return
+        selected = self.schedule_tree.selection()
+        schedule = next((s for s in self.all_schedules if selected and s.schedule_id == selected[0]), None)
+        if schedule is not None:
+            self._schedule_last_selected_id = schedule.schedule_id
+        self._set_schedule_editor(schedule)
+        if schedule is None:
+            self._set_log_text("No scheduled group selected.", "Waiting for selection")
+        else:
+            self._load_schedule_history(schedule)
+
+    def _load_schedule_history(self, schedule: RenderSchedule) -> None:
+        if self.dispatcher_read_client is None:
+            return
+        if self._schedule_history_busy:
+            self._schedule_history_pending = schedule
+            return
+        self._schedule_history_busy = True
+        schedule_id = schedule.schedule_id
+        self._schedule_history_request_id = schedule_id
+        def loaded(runs: list[ScheduleRun]) -> None:
+            selected = self.schedule_tree.selection()
+            if self.view_mode == SCHEDULES_VIEW and selected and selected[0] == schedule_id:
+                self._show_schedule_history(runs)
+        self._run_schedule_task("Load schedule history", lambda: get_schedule_runs(
+            self.dispatcher_read_client, schedule_id), loaded, mutation=False)
+
+    def _show_schedule_history(self, runs: Iterable[ScheduleRun]) -> None:
+        schedule = self._editing_schedule
+        if schedule is None:
+            return
+        current = next((s for s in self.all_schedules if s.schedule_id == schedule.schedule_id), schedule)
+        lines = [current.group_name, "All times are fixed PST (UTC-8 year-round).",
+                 f"Last submitted: {format_pst_timestamp(current.last_submitted_utc)}",
+                 f"Last rendered (all shots completed): {format_pst_timestamp(current.last_rendered_utc)}"]
+        if current.last_message:
+            lines.append(f"Latest result: {current.last_message}")
+        runs = list(runs)
+        if not runs:
+            lines.extend(("", "No scheduled runs yet. Submit a time and weekdays to activate this group."))
+        for run in runs:
+            lines.extend(("", f"{format_pst_timestamp(run.scheduled_for_utc)}  |  {run.status.upper()}",
+                          f"  Submitted: {format_pst_timestamp(run.submitted_utc)}",
+                          f"  Rendered:  {format_pst_timestamp(run.rendered_utc)}",
+                          f"  Jobs: {run.submitted_job_count}/{run.source_job_count} submitted, "
+                          f"{run.completed_job_count} completed, {run.failed_job_count} failed"))
+            if run.message:
+                lines.append(f"  {run.message}")
+            for job in run.jobs:
+                lines.append(f"    {job.new_job_id or job.source_job_id}  |  {job.status}"
+                             + (f"  |  {job.message}" if job.message else ""))
+        self._set_log_text("\n".join(lines), current.group_name)
+
+    def _accept_schedule(self, schedule: RenderSchedule) -> None:
+        self.all_schedules = [s for s in self.all_schedules if s.schedule_id != schedule.schedule_id] + [schedule]
+        self._set_list_view(SCHEDULES_VIEW)
+        if self.schedule_tree.exists(schedule.schedule_id):
+            self.schedule_tree.selection_set(schedule.schedule_id)
+            self.schedule_tree.focus(schedule.schedule_id)
+            self.schedule_tree.see(schedule.schedule_id)
+        self._set_schedule_editor(schedule, force=True)
+        self._load_schedule_history(schedule)
+
+    def _send_group_to_schedule(self) -> None:
+        groups = [self._groups_by_item[item] for item in self.job_tree.selection() if item in self._groups_by_item]
+        if len(groups) != 1 or self.dispatcher_client is None or self._schedule_busy:
+            return
+        self.project_var.set(PROJECT_CHOICES[0])
+        self._run_schedule_task("Add group to Scheduled Rendering", lambda: enroll_group_schedule(
+            self.dispatcher_client, groups[0].group_id), self._accept_schedule)
+
+    def _submit_schedule(self) -> None:
+        schedule = self._editing_schedule
+        if schedule is None or self.dispatcher_client is None or self._schedule_busy:
+            return
+        try:
+            time_pst = validate_schedule_time(self.schedule_time_var.get())
+            weekdays = validate_schedule_weekdays(i for i, value in enumerate(self.schedule_day_vars) if value.get())
+        except ValueError as error:
+            messagebox.showerror("Scheduled Rendering", str(error), parent=self.root)
+            return
+        self._run_schedule_task("Submit render schedule", lambda: submit_schedule(
+            self.dispatcher_client, schedule, time_pst=time_pst, weekdays=weekdays), self._accept_schedule)
+
+    def _pause_schedule(self) -> None:
+        schedule = self._editing_schedule
+        if schedule is not None and self.dispatcher_client is not None and not self._schedule_busy:
+            self._run_schedule_task("Pause render schedule", lambda: set_schedule_enabled(
+                self.dispatcher_client, schedule, enabled=False), self._accept_schedule)
+
+    def _remove_schedule(self) -> None:
+        schedule = self._editing_schedule
+        if schedule is None or self.dispatcher_client is None or self._schedule_busy:
+            return
+        def removed(_result: Any) -> None:
+            self.all_schedules = [s for s in self.all_schedules if s.schedule_id != schedule.schedule_id]
+            self._apply_project_filter()
+        self._run_schedule_task("Remove render schedule", lambda: remove_schedule(
+            self.dispatcher_client, schedule), removed)
+
+    def _run_schedule_task(self, title: str, operation: Callable, on_success: Callable,
+                           *, mutation: bool = True) -> None:
+        key = title if mutation else f"history:{self._schedule_history_request_id}"
+        if mutation:
+            self._schedule_busy = True
+            self._job_groups_generation += 1
+            self._update_schedule_controls()
+            self.status_var.set(f"{title}...")
+        def run() -> None:
+            try:
+                result, error = operation(), None
+            except Exception as caught:
+                result, error = None, caught
+            self._schedule_results.put((key, result, error, on_success))
+        Thread(target=run, name="FarmScheduleRequest", daemon=True).start()
+
+    def _poll_schedule_results(self) -> None:
+        self._schedule_after_id = None
+        if self._closing:
+            return
+        while True:
+            try:
+                title, result, error, on_success = self._schedule_results.get_nowait()
+            except Empty:
+                break
+            if title.startswith("history:"):
+                self._schedule_history_busy = False
+                requested_id = title.removeprefix("history:")
+                selected = self.schedule_tree.selection()
+                if error is not None:
+                    if self.view_mode == SCHEDULES_VIEW and selected and selected[0] == requested_id:
+                        self._set_log_text(f"Could not load schedule history:\n{error}", "Schedule history unavailable")
+                else:
+                    on_success(result)
+                pending = self._schedule_history_pending
+                self._schedule_history_pending = None
+                if pending is not None and pending.schedule_id != requested_id:
+                    self._load_schedule_history(pending)
+                continue
+            self._schedule_busy = False
+            self._job_groups_generation += 1
+            self._update_schedule_controls()
+            if error is not None:
+                self.status_var.set(f"{title} failed: {error}")
+                messagebox.showerror("Scheduled Rendering", str(error), parent=self.root)
+            else:
+                on_success(result)
+                self.status_var.set(f"{title}: saved")
+        self._schedule_after_id = self.root.after(100, self._poll_schedule_results)
 
     def _build_worker_list(self, parent: ttk.Frame) -> None:
         self.worker_tree = self._create_tree(
@@ -1062,20 +1399,32 @@ class FarmRenderManagerApp:
         ).grid(row=0, column=2, sticky="e")
 
     def _toggle_list_view(self) -> None:
-        if self.view_mode == JOBS_VIEW:
-            self.view_mode = WORKERS_VIEW
+        self._set_list_view(JOBS_VIEW if self.view_mode == WORKERS_VIEW else WORKERS_VIEW)
+
+    def _toggle_schedule_view(self) -> None:
+        self._set_list_view(JOBS_VIEW if self.view_mode == SCHEDULES_VIEW else SCHEDULES_VIEW)
+
+    def _set_list_view(self, mode: str) -> None:
+        self.view_mode = mode
+        self.view_toggle_button.configure(text="Jobs" if mode == WORKERS_VIEW else "Workers")
+        self.schedule_toggle_button.configure(text="Jobs" if mode == SCHEDULES_VIEW else "Schedule")
+        if mode == SCHEDULES_VIEW:
+            self.schedule_list_frame.tkraise()
+            self.schedule_editor_frame.tkraise()
+            self.list_title_var.set("Scheduled Render Groups")
+            self.log_title_var.set("Scheduled Rendering - Output and History (PST)")
+        elif mode == WORKERS_VIEW:
             self.worker_list_frame.tkraise()
+            self.job_details_frame.tkraise()
             self.list_title_var.set("Workers")
             self.list_count_var.set("Farm workers")
             self.log_title_var.set("Worker Status - Heartbeat JSON")
-            self.view_toggle_button.configure(text="Jobs")
         else:
-            self.view_mode = JOBS_VIEW
             self.job_list_frame.tkraise()
+            self.job_details_frame.tkraise()
             self.list_title_var.set("Jobs")
             self.list_count_var.set("Render queue")
             self.log_title_var.set("Render Log - Current Output")
-            self.view_toggle_button.configure(text="Workers")
         self._apply_project_filter()
 
     def set_projects(self, projects: Iterable[str]) -> None:
@@ -1179,6 +1528,7 @@ class FarmRenderManagerApp:
             self._update_project_choices()
             jobs, workers = self._load_manager_snapshot(self.repository_path)
             groups = self._load_shared_job_groups()
+            schedules = self._load_shared_schedules()
         except Exception as error:
             self.status_var.set(f"Could not load render jobs: {error}")
             messagebox.showerror(
@@ -1191,6 +1541,7 @@ class FarmRenderManagerApp:
         self.all_jobs = jobs
         self.all_workers = workers
         self.all_job_groups = groups
+        self.all_schedules = schedules
         self._job_groups_generation += 1
         self._apply_project_filter(selected_job_keys, selected_worker_keys)
         unreadable_count = sum(job.load_error is not None for job in jobs)
@@ -1210,6 +1561,12 @@ class FarmRenderManagerApp:
     def _load_shared_job_groups(self) -> list[JobGroup]:
         dispatcher = getattr(self, "dispatcher_read_client", None)
         return get_job_groups(dispatcher) if dispatcher is not None else []
+
+    def _load_shared_schedules(self) -> list[RenderSchedule]:
+        dispatcher = getattr(self, "dispatcher_read_client", None)
+        if dispatcher is None or not callable(getattr(dispatcher, "list_schedules", None)):
+            return []
+        return get_schedules(dispatcher)
 
     def _load_manager_snapshot(
         self,
@@ -1378,7 +1735,7 @@ class FarmRenderManagerApp:
                 continue
             if self.repository_path != result.repository_path:
                 continue
-            if self._group_busy or self._rerender_busy:
+            if self._group_busy or self._rerender_busy or self._schedule_busy:
                 continue
             if result.generation is not None and result.generation != self._job_groups_generation:
                 continue
@@ -1406,6 +1763,8 @@ class FarmRenderManagerApp:
             self.all_workers = workers
             if result.groups is not None:
                 self.all_job_groups = list(result.groups)
+            if result.schedules is not None:
+                self.all_schedules = list(result.schedules)
             try:
                 self._update_project_choices()
             except (OSError, ValueError) as error:
@@ -1435,6 +1794,17 @@ class FarmRenderManagerApp:
         selected_worker_keys: tuple[WorkerSelectionKey, ...] = (),
     ) -> None:
         selected_project = self.project_var.get()
+        if self.view_mode == SCHEDULES_VIEW:
+            group_projects = {
+                group.group_id: {job.project for job in self.all_jobs if job.job_id in group.job_ids}
+                for group in self.all_job_groups
+            }
+            self._set_schedules(
+                schedule for schedule in self.all_schedules
+                if selected_project == PROJECT_CHOICES[0]
+                or selected_project in group_projects.get(schedule.group_id, set())
+            )
+            return
         if self.view_mode == WORKERS_VIEW:
             visible_workers = (
                 self.all_workers
@@ -1845,6 +2215,8 @@ class FarmRenderManagerApp:
         return ""
 
     def _on_job_selected(self, _event: tk.Event[tk.Misc]) -> None:
+        if self.view_mode != JOBS_VIEW:
+            return
         selection = self.job_tree.selection()
         if not selection:
             return
@@ -1922,6 +2294,10 @@ class FarmRenderManagerApp:
                 self._rerender_group_menu_index,
                 state="normal" if can_edit and self.repository_path is not None
                 and bool(self._groups_by_item[row_id].job_ids) else "disabled",
+            )
+            self.group_context_menu.entryconfigure(
+                self._schedule_group_menu_index,
+                state="normal" if can_edit and not self._schedule_busy else "disabled",
             )
             try:
                 self.group_context_menu.tk_popup(event.x_root, event.y_root)
@@ -2195,7 +2571,7 @@ class FarmRenderManagerApp:
         self,
         _event: tk.Event[tk.Misc] | None = None,
     ) -> str:
-        if self.view_mode == WORKERS_VIEW:
+        if self.view_mode != JOBS_VIEW:
             return "break"
         items = [item for item in self._jobs_by_item if self._job_item_is_visible(item)]
         if items:
@@ -2205,6 +2581,10 @@ class FarmRenderManagerApp:
         return "break"
 
     def _clear_job_selection(self) -> None:
+        if self.view_mode == SCHEDULES_VIEW:
+            self.schedule_tree.selection_remove(self.schedule_tree.selection())
+            self._on_schedule_selected()
+            return
         if self.view_mode == WORKERS_VIEW:
             self.worker_tree.selection_remove(self.worker_tree.selection())
             self.details_title_var.set("Worker Details - No Worker Selected")
@@ -2220,7 +2600,8 @@ class FarmRenderManagerApp:
         self.log_source_var.set("Waiting for selection")
 
     def _on_delete_key(self, _event: tk.Event[tk.Misc]) -> str:
-        self._delete_selected_jobs()
+        if self.view_mode == JOBS_VIEW:
+            self._delete_selected_jobs()
         return "break"
 
     def _recover_selected_stalled_jobs(self) -> None:
@@ -2310,6 +2691,8 @@ class FarmRenderManagerApp:
         )
 
     def _selected_jobs(self) -> list[RenderJob]:
+        if getattr(self, "view_mode", JOBS_VIEW) != JOBS_VIEW:
+            return []
         return [
             job
             for item_id in self.job_tree.selection()
@@ -2970,6 +3353,9 @@ class FarmRenderManagerApp:
             )
             return
         self._closing = True
+        if self._schedule_after_id is not None:
+            self.root.after_cancel(self._schedule_after_id)
+            self._schedule_after_id = None
         if self._auto_refresh_after_id is not None:
             self.root.after_cancel(self._auto_refresh_after_id)
             self._auto_refresh_after_id = None

@@ -73,6 +73,32 @@ in the group. Retry uses the same request identities to avoid duplicate jobs;
 the same Manager session can resume a partially submitted batch from the group
 menu. Wait for submission to finish before closing the Manager.
 
+To repeat a group on a schedule, right-click its folder and choose **Send Group
+to Scheduled Rendering**. The **Schedule** toolbar button (beside Workers) opens
+the shared schedule list. Enrollment creates an inactive draft. Select the
+group, enter a 24-hour **HH:MM**, select weekdays, then **Submit** to activate.
+All schedule clocks and history use **fixed PST (UTC-8 year-round)**, including
+summer. **Pause** stops future submissions; **Remove** removes the recurrence
+without deleting the group or its render jobs.
+
+The hosted dispatcher checks schedules every minute. At least one updated,
+listening Worker with all required registered projects and accessible Dropbox
+outputs must be available; the Manager can be closed. The scheduling companion
+runs independently of a Worker's current GPU render. It scans current versions
+and queues next-version replacements inside the same group. Workers continue
+to update project content to latest before rendering. Scheduling time is the
+submission time; render start depends on available Workers.
+
+Each group runs at most once per scheduled PST date. Busy, failed, empty or
+unsupported groups are skipped. Unstarted occurrences older than two hours are
+skipped instead of building an offline backlog. Plans and accepted replacements
+are saved centrally so interrupted submissions can resume on another eligible
+Worker. Existing Dropbox output files are preserved. The bottom Schedule panel
+shows submission dates, actual completed-render dates, per-run counts and errors.
+**Last rendered** is recorded only when every shot in that run completes.
+Update the complete Defect Tools checkout and restart Manager/Worker after
+installing this feature; see [Worker scheduling](worker/docs/scheduled-rendering.md).
+
 V1 production resources and credentials are not shared with V2. Machine settings,
 local databases, virtual environments, build outputs, and downloaded projects
 were not imported. Reconfigure preferences for these new app locations.

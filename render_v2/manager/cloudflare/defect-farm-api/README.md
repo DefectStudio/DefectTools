@@ -253,3 +253,93 @@ returns 404 without queueing an incomplete replacement. Ordinary `/rerender`
 retains the completed source and rejects a group replacement body. There is no
 additional migration beyond the existing shared-folder migration. Run
 `npm run test:group-rerender` for atomic swap, rollback, race and replay checks.
+
+## Shared scheduled group rendering
+
+Service `0.13.0` advertises `features.scheduled_groups: true`. Apply additive
+`0006_group_schedules.sql` to the V2 database before deploying it. Both V2
+Wrangler configurations register a once-per-minute cron. This deployment
+creates no schedules and enables none automatically.
+
+Schedules use **fixed PST, UTC-8 all year**. `time` is 24-hour `HH:MM` and
+`weekdays` uses Monday `0` through Sunday `6`. Timestamps ending `_utc` are ISO
+UTC strings; run `lease_expires_at` is Unix seconds. There is one schedule per
+stable group ID. Renaming a folder keeps its schedule. Dissolving a folder
+invalidates pending/executing work without deleting accepted render outputs.
+
+Manager API:
+
+- `GET /api/v1/group-schedules` returns `schedules`; viewer also has read access.
+  Fields are `schedule_id`, `group_id`, `group_name`, `group_job_count`,
+  `enabled`, `draft`, `time`, `weekdays`, `timezone: "PST"`,
+  `utc_offset_minutes: -480`, `next_run_utc`, `revision`, `created_utc`,
+  `updated_utc`, `last_submitted_utc`, `last_rendered_utc`, `last_run_status`,
+  and `last_message`.
+- `POST /api/v1/group-schedules {group_id}` idempotently enrolls a disabled
+  draft. Merely opening Schedule or adding a folder never starts rendering.
+- `PUT /api/v1/group-schedules/{id}` accepts `{expected_revision, time,
+  weekdays, enabled}`. Submit uses `enabled: true`; pause can omit time/days
+  and send `enabled: false`. Stale Manager changes return `409 schedule_changed`.
+- `DELETE /api/v1/group-schedules/{id} {expected_revision}` removes the
+  schedule, preserves its history, and invalidates outstanding executor leases.
+- `GET /api/v1/group-schedules/{id}/runs?limit=50` returns newest first,
+  maximum 100. Run fields include `run_id`, `schedule_id`, `group_id`,
+  `group_name`, `status`, `scheduled_for_utc`, `started_utc`, `submitted_utc`,
+  `rendered_utc`, `finished_utc`, `message`, source/submitted/completed/failed
+  job counts, and `jobs` with source ID, project, request ID, new ID, status,
+  actual `render_finished_utc` and message.
+
+The cron materializes at most the latest due occurrence after an outage and
+uses a unique schedule/PST-date key. Unstarted work has a two-hour catch-up
+window. Older work is skipped; missed days do not form a queue avalanche.
+Empty groups, active groups, failed/canceled shots and unsupported job types
+are skipped as a whole. A partial executor crash resumes its same occurrence
+rather than allocating another group run. Manual rerender routes keep their
+existing behavior, and source revision/membership guards protect concurrent
+manual changes.
+
+Workers already have Dropbox filesystem access, so a separate worker helper
+executes the version scan with its existing worker token. No Manager token is
+sent to a worker. Worker-only scoped API:
+
+1. `POST /api/v1/schedule-runs/claim {worker_id, projects}` atomically claims
+   one pending or expired execution lease, only when all remaining source
+   projects are configured on that worker. It returns `run_available` and
+   `run`, with a 300-second `lease_token`/`lease_expires_at` and `source_jobs`.
+   Each source has `source_job_id`, `source_revision`, `project`, stable
+   `request_id`, nullable durable `plan`, and nullable accepted `receipt`.
+2. `POST /schedule-runs/{run}/heartbeat {worker_id, lease_token}` renews a
+   live lease. `GET /schedule-runs/{run}?worker_id=...&lease_token=...` reloads
+   the same plan/receipt state. All paths have the `/api/v1` prefix.
+3. `POST /schedule-runs/{run}/plans {worker_id, lease_token, source_job_id,
+   plan}` stores one immutable plan. Its source ID, revision and request ID
+   must match the occurrence. Plans use relative Dropbox paths, not a
+   machine's absolute drive mapping. Save every source plan before the first
+   submission; the server enforces this barrier. Each source is its own row.
+4. `POST /schedule-runs/{run}/jobs/{source}/rerender` accepts the ordinary
+   rerender body plus `replace_source_group_id`, `worker_id` and `lease_token`.
+   It checks the occurrence's source/revision/request ID and, inside the same
+   D1 transaction, validates its live lease, creates the next-version job,
+   swaps group membership, deletes the old completed source, and checkpoints
+   the receipt. A failed receipt/swap rolls back the entire operation. A retry
+   returns the accepted receipt without resetting a rendering child's lease.
+5. `POST /schedule-runs/{run}/finish {worker_id, lease_token, outcome,
+   message?}` accepts `submitted` only after all receipts exist. Deterministic
+   preflight failures can finish `failed` or `skipped`. Transient failures
+   should leave the lease to expire so another worker resumes durable state.
+   Lost/replaced/paused leases return `409 schedule_lease_lost`.
+
+Run states are `pending`, `executing`, `submitted`, `rendering`, `complete`,
+`failed`, `skipped`, and `canceled`. Submission time records queue acceptance.
+Actual rendered time is populated only when every accepted shot is complete,
+using the latest real `jobs.render_finished_at`. Narrow database triggers save
+those statuses/times in schedule history before jobs are changed or deleted;
+tomorrow's replacement cannot erase today's rendered date.
+
+Run `npm run test:schedules` for isolated Miniflare/D1 tests covering fixed PST
+and DST dates, Manager revisions/drafts, concurrent claims, project scope,
+all-plan preflight, lost-response replay, alternate-worker lease recovery,
+active-child lease preservation, pause/remove cancellation, completion history
+after source deletion, busy groups and bounded offline catch-up. Set
+`DEFECT_FARM_TEST_CACHE` under `E:\AICache` and, for external dependencies,
+`DEFECT_FARM_TEST_RUNTIME` to that dependency installation.
