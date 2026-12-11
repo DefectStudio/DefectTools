@@ -14,6 +14,7 @@ import tempfile
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 import xml.etree.ElementTree as ET
+from urllib.parse import unquote
 
 ALL_SEQUENCES_LABEL = "All Sequences"
 SHOW_MANIFEST_FILENAME = "_show_manifest.json"
@@ -47,7 +48,7 @@ COLUMN_TITLES = {
 SHOT_NAME_RE = re.compile(r"^(?P<sequence>[A-Za-z0-9]{3})_(?P<section>\d{3})_(?P<shot>\d{4,})$")
 EDL_SHOT_NAME_RE = re.compile(
     r"(?i)(?<![A-Z0-9])(?P<sequence>[A-Z0-9]{3})_"
-    r"(?P<section>\d{3})_(?P<shot>\d{4,})(?!\d)"
+    r"(?P<section>\d{3})_(?P<shot>\d{4,})(?![A-Z0-9])"
 )
 
 
@@ -110,6 +111,32 @@ class ResolveEdlImport:
     timeline_name: str
     occurrences: tuple[EdlShotOccurrence, ...]
     unrecognized_clip_names: tuple[str, ...]
+    covered_shot_names: tuple[str, ...] = ()
+    import_warnings: tuple[str, ...] = ()
+
+
+class ResolveTimelineSelectionRequired(ValueError):
+    """An XML containing multiple edits must not silently choose one."""
+
+    def __init__(self, timeline_names: tuple[str, ...]) -> None:
+        self.timeline_names = timeline_names
+        super().__init__("Choose which timeline to import: " + ", ".join(timeline_names))
+
+
+@dataclass(frozen=True)
+class _XmlPictureClip:
+    timeline_start: int
+    timeline_end: int
+    source_in: int | None
+    source_out: int | None
+    sequence: str
+    shot_name: str
+    source_name: str
+    track_index: int
+    clip_index: int
+    opaque_full_frame: bool
+    bounds_known: bool = True
+    timing_warning: str = ""
 
 
 @dataclass(frozen=True)
@@ -359,179 +386,363 @@ def _xml_text(element: ET.Element | None, name: str, default: str = "") -> str:
 
 
 def _extract_edl_shot_name(candidates: list[str]) -> tuple[str, str, str] | None:
-    for candidate in candidates:
-        source_name = str(candidate or "").strip()
-        if not source_name:
+    """Match a full ID, preferring a media basename over any parent shot folder."""
+    sources = [unquote(str(value or "").strip()).replace("\\", "/") for value in candidates]
+    # First inspect every basename. An old folder such as PVP_000_0050 must not
+    # override the actual PVP_001_0050.mp4 media inside it.
+    for source in sources:
+        if not source:
             continue
-        match = EDL_SHOT_NAME_RE.search(source_name)
-        if not match:
-            continue
-        sequence_name = match.group("sequence").upper()
-        shot_name = (
-            f"{sequence_name}_{match.group('section')}_{match.group('shot')}"
-        )
-        return sequence_name, shot_name, source_name
+        basename = source.rstrip("/").rsplit("/", 1)[-1]
+        matches = list(EDL_SHOT_NAME_RE.finditer(basename))
+        identities = {
+            (match.group("sequence").upper(), match.group("section"), match.group("shot"))
+            for match in matches
+        }
+        if len(identities) > 1:
+            return None
+        if identities:
+            sequence, section, shot = next(iter(identities))
+            return sequence, f"{sequence}_{section}_{shot}", source
+    # A generic media filename may live in a named shot folder. Use the nearest
+    # matching folder only when no actual filename/display name contains an ID.
+    for source in sources:
+        for folder in reversed(source.rstrip("/").split("/")[:-1]):
+            match = SHOT_NAME_RE.fullmatch(folder)
+            if match:
+                sequence = match.group("sequence").upper()
+                return sequence, f"{sequence}_{match.group('section')}_{match.group('shot')}", source
     return None
+
+
+def _canonical_shot_name(name: str) -> str:
+    match = SHOT_NAME_RE.fullmatch(str(name).strip())
+    if match is None:
+        return str(name).strip()
+    return f"{match.group('sequence').upper()}_{match.group('section')}_{match.group('shot')}"
+
+
+def _xml_file_definitions(root: ET.Element) -> dict[str, ET.Element]:
+    return {
+        node.get("id", ""): node
+        for node in root.iter()
+        if _xml_local_name(node.tag) == "file" and node.get("id")
+        and (_xml_child(node, "name") is not None or _xml_child(node, "pathurl") is not None)
+    }
+
+
+def _resolve_xml_file(clip_item: ET.Element, files: dict[str, ET.Element]) -> ET.Element | None:
+    node = _xml_child(clip_item, "file")
+    if node is not None and _xml_child(node, "pathurl") is None and _xml_child(node, "name") is None:
+        return files.get(node.get("id", ""), node)
+    return node
+
+
+def _xml_clip_is_opaque(
+    clip: ET.Element,
+    file_node: ET.Element | None,
+    source_name: str,
+    frame_size: tuple[int | None, int | None],
+) -> bool:
+    """Only suppress a lower shot when the XML proves a plain opaque image.
+
+    Unknown transforms, animation, generators, alpha formats and effects remain
+    conservative: they never make a lower shot inactive.
+    """
+    media_name = _xml_text(file_node, "pathurl") or _xml_text(file_node, "name") or source_name
+    if Path(unquote(media_name)).suffix.lower() not in (".mp4", ".mxf"):
+        return False
+    if _xml_text(clip, "compositemode", "normal").lower() != "normal":
+        return False
+    # Alpha metadata may be on clipitem, file, media/video or its sample
+    # characteristics. A referenced file definition is not a child of clip.
+    for metadata_root in (clip, file_node):
+        if metadata_root is not None and any(
+            _xml_local_name(node.tag) == "alphatype"
+            and str(node.text or "").strip().lower() not in ("none", "ignore", "")
+            for node in metadata_root.iter()
+        ):
+            return False
+    characteristics = _xml_child(_xml_child(_xml_child(file_node, "media"), "video"), "samplecharacteristics")
+    width = _coerce_optional_int(_xml_text(characteristics, "width"))
+    height = _coerce_optional_int(_xml_text(characteristics, "height"))
+    if not all(value and value > 0 for value in (*frame_size, width, height)):
+        return False
+    if frame_size[0] * height != frame_size[1] * width:
+        return False
+    for filter_node in _xml_children(clip, "filter"):
+        if _xml_text(filter_node, "enabled", "TRUE").upper() in ("FALSE", "0", "NO"):
+            continue
+        effect = _xml_child(filter_node, "effect")
+        effect_id = _xml_text(effect, "effectid").lower()
+        if effect_id not in ("basic", "crop", "opacity"):
+            return False
+        for parameter in _xml_children(effect, "parameter"):
+            if any(_xml_local_name(node.tag) == "keyframe" for node in parameter.iter()):
+                return False
+            key = _xml_text(parameter, "parameterid")
+            value_node = _xml_child(parameter, "value")
+            try:
+                if effect_id == "basic" and key in ("center", "centerOffset"):
+                    if any(float(_xml_text(value_node, axis, "0")) != 0 for axis in ("horiz", "vert")):
+                        return False
+                else:
+                    value = float(value_node.text) if value_node is not None and value_node.text else None
+                    if effect_id == "basic":
+                        if key == "scale":
+                            if value is None or value < 100:
+                                return False
+                        elif key != "rotation" or value != 0:
+                            return False
+                    elif effect_id == "crop":
+                        if key not in ("left", "right", "top", "bottom") or value != 0:
+                            return False
+                    elif key != "opacity" or value != 100:
+                        return False
+            except (TypeError, ValueError):
+                return False
+    return True
+
+
+def _subtract_xml_ranges(
+    start: int, end: int, covered: list[tuple[int, int]],
+) -> list[tuple[int, int]]:
+    visible = [(start, end)]
+    for cover_start, cover_end in sorted(covered):
+        remainder = []
+        for left, right in visible:
+            if cover_end <= left or cover_start >= right:
+                remainder.append((left, right))
+            else:
+                if left < cover_start:
+                    remainder.append((left, cover_start))
+                if cover_end < right:
+                    remainder.append((cover_end, right))
+        visible = remainder
+    return visible
+
+
+def _xml_transition_bounds(node: ET.Element | None) -> tuple[int, int] | None:
+    if node is None or _xml_local_name(node.tag) != "transitionitem":
+        return None
+    start = _coerce_optional_int(_xml_text(node, "start"))
+    end = _coerce_optional_int(_xml_text(node, "end"))
+    if start is None or end is None or start < 0 or end <= start:
+        return None
+    return start, end
+
+
+def _xml_clip_bounds(
+    clip: ET.Element, previous: ET.Element | None, following: ET.Element | None,
+) -> tuple[int, int, bool] | None:
+    start = _coerce_optional_int(_xml_text(clip, "start"))
+    end = _coerce_optional_int(_xml_text(clip, "end"))
+    if start is None or end is None or start < -1 or end < -1:
+        return None
+    previous_transition = _xml_transition_bounds(previous)
+    next_transition = _xml_transition_bounds(following)
+    # XMEML -1 is a computed transition edge, not a disabled/invalid clip.
+    # Source in/out include transition handles. Visible bounds extend across
+    # the full transition interval, regardless of where its cut is aligned.
+    if start == -1 and previous_transition is not None:
+        start = previous_transition[0]
+    if end == -1 and next_transition is not None:
+        end = next_transition[1]
+    if start >= 0 and end >= 0:
+        return (start, end, True) if end > start else None
+
+    # Incomplete transition metadata cannot justify making a real shot
+    # inactive. Retain its ID with an estimated sort position, no occlusion
+    # claims and no inferred source trim; the import surfaces a review warning.
+    source_in = _coerce_optional_int(_xml_text(clip, "in"))
+    source_out = _coerce_optional_int(_xml_text(clip, "out"))
+    duration = (
+        source_out - source_in
+        if source_in is not None and source_out is not None and source_out > source_in
+        else 1
+    )
+    if start == -1:
+        previous_end = _coerce_optional_int(_xml_text(previous, "end"))
+        start = previous_end if previous_end is not None and previous_end >= 0 else max(0, end - duration)
+    if end == -1:
+        next_start = _coerce_optional_int(_xml_text(following, "start"))
+        end = next_start if next_start is not None and next_start > start else start + duration
+    return start, max(start + 1, end), False
 
 
 def _read_edl_track(
     track: ET.Element,
-) -> tuple[
-    list[tuple[int, int, int, int | None, int | None, str, str, str]],
-    list[str],
-]:
-    recognized: list[
-        tuple[int, int, int, int | None, int | None, str, str, str]
-    ] = []
+    track_index: int = 0,
+    files: dict[str, ET.Element] | None = None,
+    frame_size: tuple[int | None, int | None] = (None, None),
+) -> tuple[list[_XmlPictureClip], list[str]]:
+    clips: list[_XmlPictureClip] = []
     unrecognized: list[str] = []
-
     if _xml_text(track, "enabled", "TRUE").upper() in ("FALSE", "0", "NO"):
-        return recognized, unrecognized
-
-    for clip_index, clip_item in enumerate(_xml_children(track, "clipitem")):
-        enabled_text = _xml_text(clip_item, "enabled", "TRUE").upper()
-        if enabled_text in ("FALSE", "0", "NO"):
+        return clips, unrecognized
+    transitions = [bounds for node in _xml_children(track, "transitionitem")
+                   if (bounds := _xml_transition_bounds(node)) is not None]
+    picture_items = [node for node in track
+                     if _xml_local_name(node.tag) in ("clipitem", "transitionitem", "generatoritem")]
+    for clip_index, clip_item in enumerate(picture_items):
+        if _xml_local_name(clip_item.tag) != "clipitem":
             continue
-
-        try:
-            timeline_start = int(_xml_text(clip_item, "start"))
-            timeline_end = int(_xml_text(clip_item, "end"))
-        except (TypeError, ValueError):
+        if _xml_text(clip_item, "enabled", "TRUE").upper() in ("FALSE", "0", "NO"):
             continue
-
-        source_in = _coerce_optional_int(_xml_text(clip_item, "in"))
-        source_out = _coerce_optional_int(_xml_text(clip_item, "out"))
-
-        file_node = _xml_child(clip_item, "file")
+        previous = picture_items[clip_index - 1] if clip_index > 0 else None
+        following = picture_items[clip_index + 1] if clip_index + 1 < len(picture_items) else None
+        bounds = _xml_clip_bounds(clip_item, previous, following)
+        if bounds is None:
+            continue
+        start, end, bounds_known = bounds
+        file_node = _resolve_xml_file(clip_item, files or {})
+        # Media identity is authoritative; Resolve permits stale/renamed labels.
         candidates = [
-            _xml_text(clip_item, "name"),
-            _xml_text(file_node, "name"),
             _xml_text(file_node, "pathurl"),
+            _xml_text(file_node, "name"),
+            _xml_text(clip_item, "name"),
         ]
-        parsed_shot = _extract_edl_shot_name(candidates)
-        if parsed_shot is None:
-            display_name = next((value for value in candidates if value), "<unnamed clip>")
-            unrecognized.append(display_name)
-            continue
-
-        sequence_name, shot_name, source_name = parsed_shot
-        recognized.append(
-            (
-                timeline_start,
-                timeline_end,
-                clip_index,
-                source_in,
-                source_out,
-                sequence_name,
-                shot_name,
-                source_name,
-            )
+        parsed = None
+        for candidate in candidates:
+            # The actual media path (including its nearest shot folder) wins
+            # over a generic/stale file name or an editorial display label.
+            basename = unquote(candidate).replace("\\", "/").rsplit("/", 1)[-1]
+            identities = {match.group(0).upper() for match in EDL_SHOT_NAME_RE.finditer(basename)}
+            if len(identities) > 1:
+                break
+            parsed = _extract_edl_shot_name([candidate])
+            if parsed is not None:
+                break
+        source_name = next((value for value in candidates if value), "<unnamed clip>")
+        if parsed is None:
+            sequence_name, shot_name = "", ""
+            unrecognized.append(source_name)
+        else:
+            sequence_name, shot_name, source_name = parsed
+        opaque = bounds_known and _xml_clip_is_opaque(clip_item, file_node, source_name, frame_size)
+        if any(left is not None and right is not None and left < end and right > start for left, right in transitions):
+            opaque = False
+        warning = "" if bounds_known else (
+            f"{shot_name or source_name}: unresolved transition timing; retained for review with the original frame range."
         )
+        clips.append(_XmlPictureClip(
+            start, end,
+            _coerce_optional_int(_xml_text(clip_item, "in")) if bounds_known else None,
+            _coerce_optional_int(_xml_text(clip_item, "out")) if bounds_known else None,
+            sequence_name, shot_name, source_name, track_index, clip_index, opaque,
+            bounds_known, warning,
+        ))
+    return clips, unrecognized
 
-    return recognized, unrecognized
+
+def _editable_xml_sequences(root: ET.Element) -> list[ET.Element]:
+    parents = {child: parent for parent in root.iter() for child in parent}
+    result = []
+    for node in root.iter():
+        if _xml_local_name(node.tag) != "sequence":
+            continue
+        ancestor = parents.get(node)
+        while ancestor is not None and _xml_local_name(ancestor.tag) not in ("clipitem", "file"):
+            ancestor = parents.get(ancestor)
+        if ancestor is None and _xml_child(_xml_child(node, "media"), "video") is not None:
+            result.append(node)
+    return result
 
 
-def parse_resolve_edl_xml(xml_path: str | Path) -> ResolveEdlImport:
-    """Parse enabled picture tracks from the timeline with the most shot clips."""
+def parse_resolve_edl_xml(
+    xml_path: str | Path, *, timeline_index: int | None = None,
+) -> ResolveEdlImport:
+    """Read one explicitly selected XMEML edit, preserving complete shot IDs."""
     resolved_xml_path = _as_path(xml_path)
     if not resolved_xml_path.is_file():
         raise FileNotFoundError(f"Resolve XML file does not exist: {resolved_xml_path}")
-
     try:
         xml_root = ET.parse(resolved_xml_path).getroot()
     except ET.ParseError as error:
         raise ValueError(f"Could not parse Resolve XML: {error}") from error
-
-    sequence_nodes = [
-        element
-        for element in xml_root.iter()
-        if _xml_local_name(element.tag) == "sequence"
-    ]
+    if _xml_local_name(xml_root.tag) != "xmeml":
+        raise ValueError("Import a DaVinci Resolve Final Cut Pro 7 XML (XMEML) export. This importer does not read CMX EDL or FCPXML.")
+    sequence_nodes = _editable_xml_sequences(xml_root)
     if not sequence_nodes:
         raise ValueError("The XML does not contain an editable sequence.")
-
-    sequence_candidates: list[
-        tuple[
-            int,
-            str,
-            list[
-                tuple[int, int, int, int | None, int | None, str, str, str]
-            ],
-            list[str],
+    candidates = []
+    global_files = _xml_file_definitions(xml_root)
+    for index, sequence in enumerate(sequence_nodes):
+        name = _xml_text(sequence, "name", f"Sequence {index + 1}")
+        video = _xml_child(_xml_child(sequence, "media"), "video")
+        characteristics = _xml_child(_xml_child(video, "format"), "samplecharacteristics")
+        frame_size = (
+            _coerce_optional_int(_xml_text(characteristics, "width")),
+            _coerce_optional_int(_xml_text(characteristics, "height")),
+        )
+        files = {**global_files, **_xml_file_definitions(sequence)}
+        clips, unrecognized = [], []
+        for track_index, track in enumerate(_xml_children(video, "track")):
+            track_clips, ignored = _read_edl_track(track, track_index, files, frame_size)
+            clips.extend(track_clips)
+            unrecognized.extend(ignored)
+        if any(clip.shot_name for clip in clips):
+            candidates.append((name, sequence, clips, unrecognized))
+    if not candidates:
+        raise ValueError("No enabled video clips containing shot IDs like PVP_001_0050 were found in the XML.")
+    if timeline_index is None:
+        if len(candidates) > 1:
+            raise ResolveTimelineSelectionRequired(tuple(candidate[0] for candidate in candidates))
+        timeline_index = 0
+    if not 0 <= timeline_index < len(candidates):
+        raise ValueError("The selected XML timeline is not available.")
+    timeline_name, sequence, clips, unrecognized = candidates[timeline_index]
+    mark_in = _coerce_optional_int(_xml_text(sequence, "in"))
+    mark_out = _coerce_optional_int(_xml_text(sequence, "out"))
+    start_limit = mark_in if mark_in is not None and mark_in >= 0 else 0
+    end_limit = mark_out if mark_out is not None and mark_out > start_limit else None
+    visible_occurrences = []
+    for clip in clips:
+        if not clip.shot_name:
+            continue
+        if not clip.bounds_known:
+            visible_occurrences.append((
+                clip.timeline_start, clip.timeline_end, clip, None, None,
+            ))
+            continue
+        start = max(clip.timeline_start, start_limit)
+        end = min(clip.timeline_end, end_limit) if end_limit is not None else clip.timeline_end
+        if end <= start:
+            continue
+        covers = [
+            (other.timeline_start, other.timeline_end)
+            for other in clips
+            if other.track_index > clip.track_index and other.opaque_full_frame
         ]
-    ] = []
-    for sequence_index, sequence_node in enumerate(sequence_nodes):
-        timeline_name = _xml_text(sequence_node, "name", f"Sequence {sequence_index + 1}")
-        video_node = _xml_child(_xml_child(sequence_node, "media"), "video")
-        sequence_occurrences: list[
-            tuple[int, int, int, int | None, int | None, str, str, str]
-        ] = []
-        sequence_unrecognized: list[str] = []
-        for track in _xml_children(video_node, "track"):
-            recognized, unrecognized = _read_edl_track(track)
-            sequence_occurrences.extend(recognized)
-            sequence_unrecognized.extend(unrecognized)
-        sequence_candidates.append(
-            (
-                sequence_index,
-                timeline_name,
-                sequence_occurrences,
-                sequence_unrecognized,
-            )
-        )
-
-    usable_sequences = [candidate for candidate in sequence_candidates if candidate[2]]
-    if not usable_sequences:
-        raise ValueError(
-            "No enabled video clips containing shot IDs like PVP_015_0300 "
-            "were found in the XML."
-        )
-
-    selected_sequence = max(
-        usable_sequences,
-        key=lambda candidate: (
-            len(candidate[2]),
-            -candidate[0],
-        ),
-    )
-    _sequence_index, timeline_name, raw_occurrences, unrecognized = (
-        selected_sequence
-    )
-
-    # Stable sorting preserves XML track and clip order when edit positions tie.
-    ordered_occurrences = sorted(
-        raw_occurrences,
-        key=lambda occurrence: (occurrence[0], occurrence[1]),
-    )
+        for left, right in _subtract_xml_ranges(start, end, covers):
+            source_in, source_out = clip.source_in, clip.source_out
+            if (source_in is not None and source_out is not None
+                    and source_out - source_in == clip.timeline_end - clip.timeline_start):
+                source_in += left - clip.timeline_start
+                source_out = source_in + right - left
+            # For retimed clips, retain the full source range rather than guessing
+            # a linear mapping for an XML time-remap curve.
+            visible_occurrences.append((left, right, clip, source_in, source_out))
+    visible_occurrences.sort(key=lambda item: (item[0], item[1], item[2].track_index, item[2].clip_index))
     occurrences = tuple(
-        EdlShotOccurrence(
-            edit_index=edit_index,
-            timeline_start=timeline_start,
-            timeline_end=timeline_end,
-            source_in=source_in,
-            source_out=source_out,
-            sequence=sequence_name,
-            shot_name=shot_name,
-            source_name=source_name,
-        )
-        for edit_index, (
-            timeline_start,
-            timeline_end,
-            _clip_index,
-            source_in,
-            source_out,
-            sequence_name,
-            shot_name,
-            source_name,
-        ) in enumerate(ordered_occurrences, start=1)
+        EdlShotOccurrence(index, left, right, source_in, source_out,
+                          clip.sequence, clip.shot_name, clip.source_name)
+        for index, (left, right, clip, source_in, source_out) in enumerate(visible_occurrences, 1)
+    )
+    if not occurrences:
+        raise ValueError("No recognizable shots are visible within the selected timeline range.")
+    visible_names = {occurrence.shot_name for occurrence in occurrences}
+    covered_names = tuple(dict.fromkeys(
+        clip.shot_name for clip in clips
+        if clip.shot_name and clip.shot_name not in visible_names
+        and clip.timeline_end > start_limit
+        and (end_limit is None or clip.timeline_start < end_limit)
+    ))
+    return ResolveEdlImport(
+        resolved_xml_path, timeline_name, occurrences, tuple(unrecognized), covered_names,
+        tuple(clip.timing_warning for clip in clips if clip.shot_name and clip.timing_warning),
     )
 
-    return ResolveEdlImport(
-        xml_path=resolved_xml_path,
-        timeline_name=timeline_name,
-        occurrences=occurrences,
-        unrecognized_clip_names=tuple(unrecognized),
-    )
 
 
 def clear_edl_comparison(shot_rows: list[ShotRow]) -> None:
@@ -568,38 +779,40 @@ def apply_edl_sequence_comparison(
 
     rows_by_name: dict[str, ShotRow] = {}
     for shot_row in sequence_rows:
-        if shot_row.shot_name in rows_by_name:
+        shot_key = _canonical_shot_name(shot_row.shot_name)
+        if shot_key in rows_by_name:
             raise ValueError(
                 f"The manifest contains more than one row for {shot_row.shot_name}."
             )
-        rows_by_name[shot_row.shot_name] = shot_row
+        rows_by_name[shot_key] = shot_row
 
     sequence_occurrences = [
         occurrence
         for occurrence in edl_import.occurrences
-        if occurrence.sequence == clean_sequence_name
+        if occurrence.sequence.upper() == clean_sequence_name
     ]
     missing_shot_names = tuple(dict.fromkeys(
-        occurrence.shot_name
+        _canonical_shot_name(occurrence.shot_name)
         for occurrence in sequence_occurrences
-        if occurrence.shot_name not in rows_by_name
+        if _canonical_shot_name(occurrence.shot_name) not in rows_by_name
     ))
     matched_occurrences = [
         occurrence
         for occurrence in sequence_occurrences
-        if occurrence.shot_name in rows_by_name
+        if _canonical_shot_name(occurrence.shot_name) in rows_by_name
     ]
     ordered_edl_shot_names: list[str] = []
     seen_edl_shot_names: set[str] = set()
     occurrences_by_shot_name: dict[str, list[EdlShotOccurrence]] = {}
     for occurrence in matched_occurrences:
-        occurrences_by_shot_name.setdefault(occurrence.shot_name, []).append(
+        shot_key = _canonical_shot_name(occurrence.shot_name)
+        occurrences_by_shot_name.setdefault(shot_key, []).append(
             occurrence
         )
-        if occurrence.shot_name in seen_edl_shot_names:
+        if shot_key in seen_edl_shot_names:
             continue
-        seen_edl_shot_names.add(occurrence.shot_name)
-        ordered_edl_shot_names.append(occurrence.shot_name)
+        seen_edl_shot_names.add(shot_key)
+        ordered_edl_shot_names.append(shot_key)
 
     clear_edl_comparison(sequence_rows)
     for order_offset, shot_name in enumerate(ordered_edl_shot_names):
@@ -626,7 +839,7 @@ def apply_edl_sequence_comparison(
         (
             shot_row
             for shot_row in sequence_rows
-            if shot_row.shot_name not in seen_edl_shot_names
+            if _canonical_shot_name(shot_row.shot_name) not in seen_edl_shot_names
         ),
         key=lambda row: (
             row.order,
@@ -897,12 +1110,14 @@ def build_updated_sequence_manifest(
     if not isinstance(shots, list):
         raise ValueError("Manifest 'shots' field must be a list.")
 
-    rows_by_name = {shot_row.shot_name: shot_row for shot_row in sequence_rows}
+    rows_by_name = {_canonical_shot_name(shot_row.shot_name): shot_row for shot_row in sequence_rows}
+    if len(rows_by_name) != len(sequence_rows):
+        raise ValueError("Loaded shot rows contain duplicate full shot IDs.")
     matched_shot_names: set[str] = set()
     for shot_data in shots:
         if not isinstance(shot_data, dict):
             continue
-        shot_name = str(shot_data.get("shot_name") or "").strip()
+        shot_name = _canonical_shot_name(str(shot_data.get("shot_name") or ""))
         shot_row = rows_by_name.get(shot_name)
         if shot_row is None:
             continue
@@ -1484,6 +1699,37 @@ class ShotManagerApp:
             f"{summary.first_order:03d}–{summary.last_order:03d}."
         )
 
+    def _choose_resolve_xml_timeline(self, timeline_names: tuple[str, ...]) -> int | None:
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Choose XML Timeline")
+        dialog.transient(self.root)
+        dialog.resizable(False, False)
+        body = ttk.Frame(dialog, padding=16)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text="This XML contains several edits. Choose the timeline to compare:").pack(anchor="w")
+        selection = ttk.Combobox(
+            body, state="readonly", width=64,
+            values=[f"{index + 1}. {name}" for index, name in enumerate(timeline_names)],
+        )
+        selection.pack(fill="x", pady=(10, 14))
+        selection.current(0)
+        result: list[int | None] = [None]
+
+        def accept() -> None:
+            result[0] = selection.current()
+            dialog.destroy()
+
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x")
+        ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="right")
+        ttk.Button(buttons, text="Import Timeline", command=accept).pack(side="right", padx=(0, 8))
+        dialog.bind("<Return>", lambda _event: accept())
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        dialog.grab_set()
+        selection.focus_set()
+        self.root.wait_window(dialog)
+        return result[0]
+
     def _import_resolve_edl(self) -> None:
         sequence_name = self._get_single_selected_sequence()
         if not sequence_name:
@@ -1513,7 +1759,14 @@ class ShotManagerApp:
             return
 
         try:
-            self.edl_import = parse_resolve_edl_xml(selected_xml)
+            try:
+                imported = parse_resolve_edl_xml(selected_xml)
+            except ResolveTimelineSelectionRequired as selection_needed:
+                timeline_index = self._choose_resolve_xml_timeline(selection_needed.timeline_names)
+                if timeline_index is None:
+                    return
+                imported = parse_resolve_edl_xml(selected_xml, timeline_index=timeline_index)
+            self.edl_import = imported
             self.edl_source_var.set(
                 f"{self.edl_import.xml_path.name} — {self.edl_import.timeline_name}"
             )
@@ -1541,6 +1794,11 @@ class ShotManagerApp:
                 f" Ignored {len(summary.missing_shot_names)} shot(s) outside the manifest "
                 f"and {len(self.edl_import.unrecognized_clip_names)} other picture clip(s)."
             )
+        if self.edl_import.covered_shot_names:
+            ignored_text += f" Skipped {len(self.edl_import.covered_shot_names)} fully covered shot(s)."
+        if self.edl_import.import_warnings:
+            ignored_text += f" {len(self.edl_import.import_warnings)} unresolved timing warning(s); review before export."
+            messagebox.showwarning("Resolve XML Timing", "\n".join(self.edl_import.import_warnings))
         self._set_status(
             f"Resolve EDL preview for {sequence_name}: "
             f"{summary.active_count} active, {summary.inactive_count} inactive, "

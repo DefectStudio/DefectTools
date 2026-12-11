@@ -1,0 +1,6 @@
+python313.zip
+.
+Lib\site-packages
+..
+
+# Isolated application-local runtime; no system/user site-packages.

@@ -5,12 +5,14 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+import xml.etree.ElementTree as ET
 
 from portable_pipe_tools.show_manager.shot_manager_core import (
     COLUMN_TITLES,
     EDL_EMPTY_DISPLAY,
     ShotManagerApp,
     ShotRow,
+    ResolveTimelineSelectionRequired,
     apply_edl_sequence_comparison,
     build_updated_sequence_manifest,
     calculate_estimated_frames_cut,
@@ -38,7 +40,282 @@ def _shot_row(shot_name: str, order: int, is_active: bool) -> ShotRow:
     )
 
 
+def _parse_xml_text(text: str, **options):
+    with tempfile.TemporaryDirectory() as temporary_directory:
+        xml_path = Path(temporary_directory) / "edit.xml"
+        xml_path.write_text(text, encoding="utf-8")
+        return parse_resolve_edl_xml(xml_path, **options)
+
+
+def _clip(name: str, start: int, end: int, extra: str = "") -> str:
+    if "<file" not in extra:
+        extra += (f"<file><name>{name}</name><media><video><samplecharacteristics>"
+                  "<width>1920</width><height>1080</height>"
+                  "</samplecharacteristics></video></media></file>")
+    return (f"<clipitem><name>{name}</name><start>{start}</start><end>{end}</end>"
+            f"<in>{start}</in><out>{end}</out>{extra}</clipitem>")
+
+
+def _edit(*tracks: str, marks: str = "") -> str:
+    return ("<xmeml><sequence><name>Test Edit</name>" + marks + "<media><video>"
+            "<format><samplecharacteristics><width>1920</width><height>1080</height></samplecharacteristics></format>"
+            + "".join("<track>" + track + "</track>" for track in tracks)
+            + "</video></media></sequence></xmeml>")
+
+
+def _with_frame_dimensions(text: str) -> str:
+    root = ET.fromstring(text)
+    for sequence in root.iter("sequence"):
+        video = sequence.find("media/video")
+        if video is None:
+            continue
+        format_node = ET.SubElement(video, "format")
+        characteristics = ET.SubElement(format_node, "samplecharacteristics")
+        ET.SubElement(characteristics, "width").text = "1920"
+        ET.SubElement(characteristics, "height").text = "1080"
+        for clip in video.findall("track/clipitem"):
+            file_node = ET.SubElement(clip, "file")
+            ET.SubElement(file_node, "name").text = clip.findtext("name")
+            file_video = ET.SubElement(ET.SubElement(file_node, "media"), "video")
+            characteristics = ET.SubElement(file_video, "samplecharacteristics")
+            ET.SubElement(characteristics, "width").text = "1920"
+            ET.SubElement(characteristics, "height").text = "1080"
+    return ET.tostring(root, encoding="unicode")
+
+
 class ShotManagerEdlTests(unittest.TestCase):
+    def test_same_minor_number_in_000_and_001_remains_distinct_through_export(self) -> None:
+        imported = _parse_xml_text(_edit(
+            _clip("PVP_001_0050_beauty_v003.mp4", 0, 10),
+        ))
+        rows = [_shot_row("PVP_000_0050", 10, True), _shot_row("PVP_001_0050", 20, False)]
+        summary = apply_edl_sequence_comparison(rows, imported, "PVP", 2000)
+        self.assertEqual([False, True], [row.edl_is_active for row in rows])
+        self.assertEqual([2001, 2000], [row.edl_order for row in rows])
+        self.assertEqual((1, 1), (summary.active_count, summary.inactive_count))
+        manifest = {"sequence_name": "PVP", "shots": [
+            {"shot_name": row.shot_name, "order": row.order, "is_active": row.is_active}
+            for row in rows
+        ]}
+        updated = build_updated_sequence_manifest(manifest, rows, "PVP", update_frame_range=False)
+        self.assertEqual([False, True], [row["is_active"] for row in updated["shots"]])
+        self.assertEqual([2001, 2000], [row["order"] for row in updated["shots"]])
+        self.assertEqual(["PVP_000_0050", "PVP_001_0050"], [row["shot_name"] for row in updated["shots"]])
+        only_000 = [_shot_row("PVP_000_0050", 10, True)]
+        missing = apply_edl_sequence_comparison(only_000, imported, "PVP", 2000)
+        self.assertFalse(only_000[0].edl_is_active)
+        self.assertEqual(("PVP_001_0050",), missing.missing_shot_names)
+
+    def test_source_basename_and_file_references_override_stale_clip_labels_and_folders(self) -> None:
+        file_node = ("<file id='source'><name>PVP_001_0050.mp4</name>"
+                     "<pathurl>file://server/PVP_000_0050/PVP%5F001%5F0050_beauty_v003.mp4</pathurl></file>")
+        imported = _parse_xml_text(_edit(
+            _clip("PVP_000_0050.mp4", 0, 10, file_node)
+            + _clip("PVP_000_0050.mp4", 10, 20, "<file id='source'/>")
+            + _clip("Renamed clip", 20, 30, "<file><pathurl>file://server/PVP_000_0050/PVP_001_0050/beauty.mov</pathurl></file>"),
+        ))
+        self.assertEqual(["PVP_001_0050"] * 3, [item.shot_name for item in imported.occurrences])
+
+    def test_authoritative_shot_folder_precedes_stale_editorial_label(self) -> None:
+        imported = _parse_xml_text(_edit(_clip(
+            "PVP_000_0050.mp4", 0, 10,
+            "<file><name>beauty.mp4</name><pathurl>file:///show/PVP%5F001%5F0050/beauty.mp4</pathurl></file>",
+        )))
+        self.assertEqual(["PVP_001_0050"], [item.shot_name for item in imported.occurrences])
+
+    def test_ambiguous_or_incomplete_ids_never_fall_back_to_a_numeric_match(self) -> None:
+        names = ["PVP_001_0050.mp4", "compare_PVP_000_0050_PVP_001_0050.mp4",
+                 "PVP_001_0050A.mp4", "0050.mp4"]
+        imported = _parse_xml_text(_edit("".join(_clip(name, i*10, i*10+10) for i, name in enumerate(names))))
+        self.assertEqual(["PVP_001_0050"], [item.shot_name for item in imported.occurrences])
+        self.assertEqual(tuple(names[1:]), imported.unrecognized_clip_names)
+
+    def test_case_normalization_does_not_discard_the_section(self) -> None:
+        imported = _parse_xml_text(_edit(_clip("pvp_001_0050.mp4", 0, 10)))
+        rows = [_shot_row("pvp_000_0050", 1, True), _shot_row("pvp_001_0050", 2, False)]
+        apply_edl_sequence_comparison(rows, imported, "PVP", 1000)
+        manifest = {"shots": [{"shot_name": row.shot_name} for row in rows]}
+        updated = build_updated_sequence_manifest(manifest, rows, "PVP", update_frame_range=False)
+        self.assertEqual([False, True], [row["is_active"] for row in updated["shots"]])
+
+    def test_full_cover_excludes_only_the_hidden_section_and_trims_partial_source_ranges(self) -> None:
+        imported = _parse_xml_text(_edit(
+            _clip("PVP_000_0050.mp4", 0, 30) + _clip("PVP_001_0050.mp4", 30, 60),
+            _clip("Opaque reference.mp4", 0, 30) + _clip("PVP_002_0050.mp4", 30, 40),
+        ))
+        self.assertEqual(["PVP_002_0050", "PVP_001_0050"], [item.shot_name for item in imported.occurrences])
+        self.assertEqual((30, 40, 40, 60), (
+            imported.occurrences[0].timeline_start, imported.occurrences[0].timeline_end,
+            imported.occurrences[1].source_in, imported.occurrences[1].source_out,
+        ))
+        self.assertEqual(("PVP_000_0050",), imported.covered_shot_names)
+
+    def test_transparent_transformed_animated_and_generator_overlays_do_not_hide_shots(self) -> None:
+        extras = [
+            "<compositemode>add</compositemode>",
+            "<filter><effect><effectid>opacity</effectid><parameter><parameterid>opacity</parameterid><value>50</value></parameter></effect></filter>",
+            "<filter><effect><effectid>crop</effectid><parameter><parameterid>left</parameterid><value>10</value></parameter></effect></filter>",
+            "<filter><effect><effectid>basic</effectid><parameter><parameterid>scale</parameterid><value>50</value></parameter></effect></filter>",
+            "<filter><effect><effectid>opacity</effectid><parameter><parameterid>opacity</parameterid><value>100</value><keyframe><value>0</value></keyframe></parameter></effect></filter>",
+            "<filter><effect><effectid>Unknown Keyer</effectid></effect></filter>",
+        ]
+        for extra in extras:
+            with self.subTest(extra=extra):
+                imported = _parse_xml_text(_edit(_clip("PVP_000_0050.mp4", 0, 20), _clip("PVP_001_0050.mp4", 0, 20, extra)))
+                self.assertEqual({"PVP_000_0050", "PVP_001_0050"}, {item.shot_name for item in imported.occurrences})
+        imported = _parse_xml_text(_edit(_clip("PVP_000_0050.mp4", 0, 20),
+            "<generatoritem><name>Solid Color</name><start>0</start><end>20</end></generatoritem>"))
+        self.assertEqual(["PVP_000_0050"], [item.shot_name for item in imported.occurrences])
+
+    def test_alpha_metadata_at_every_supported_location_keeps_lower_shot_active(self) -> None:
+        for location in ("clip", "file", "video", "samplecharacteristics"):
+            with self.subTest(location=location):
+                file_node = ET.Element("file")
+                ET.SubElement(file_node, "name").text = "PVP_001_0050.mxf"
+                video = ET.SubElement(ET.SubElement(file_node, "media"), "video")
+                characteristics = ET.SubElement(video, "samplecharacteristics")
+                ET.SubElement(characteristics, "width").text = "1920"
+                ET.SubElement(characteristics, "height").text = "1080"
+                extra = ""
+                if location == "clip":
+                    extra = "<alphatype>straight</alphatype>"
+                else:
+                    parent = {"file": file_node, "video": video, "samplecharacteristics": characteristics}[location]
+                    ET.SubElement(parent, "alphatype").text = "straight"
+                extra += ET.tostring(file_node, encoding="unicode")
+                imported = _parse_xml_text(_edit(
+                    _clip("PVP_000_0050.mp4", 0, 100),
+                    _clip("PVP_001_0050.mxf", 0, 100, extra),
+                ))
+                self.assertEqual({"PVP_000_0050", "PVP_001_0050"}, {item.shot_name for item in imported.occurrences})
+                self.assertEqual((), imported.covered_shot_names)
+
+    def test_missing_frame_dimensions_never_prove_full_frame_coverage(self) -> None:
+        lower = "<clipitem><name>PVP_000_0050.mp4</name><start>0</start><end>100</end></clipitem>"
+        upper = "<clipitem><name>PVP_001_0050.mp4</name><start>0</start><end>100</end></clipitem>"
+        for text in (
+            "<xmeml><sequence><media><video><track>" + lower + "</track><track>" + upper + "</track></video></media></sequence></xmeml>",
+            _edit(lower, upper),
+            "<xmeml><sequence><media><video><track>" + _clip("PVP_000_0050.mp4", 0, 100)
+            + "</track><track>" + _clip("PVP_001_0050.mp4", 0, 100) + "</track></video></media></sequence></xmeml>",
+        ):
+            with self.subTest(text=text):
+                imported = _parse_xml_text(text)
+                self.assertEqual({"PVP_000_0050", "PVP_001_0050"}, {item.shot_name for item in imported.occurrences})
+                self.assertEqual((), imported.covered_shot_names)
+
+    def test_transition_negative_edges_resolve_to_full_transition_bounds(self) -> None:
+        for alignment in ("center", "start", "end", "start-black", "end-black"):
+            with self.subTest(alignment=alignment):
+                first = _clip("PVP_000_0050.mp4", 0, 110).replace("<end>110</end>", "<end>-1</end>", 1)
+                second = _clip("PVP_001_0050.mp4", 90, 200).replace("<start>90</start>", "<start>-1</start>", 1)
+                transition = (f"<transitionitem><start>90</start><end>110</end>"
+                              f"<alignment>{alignment}</alignment></transitionitem>")
+                imported = _parse_xml_text(_edit(first + transition + second + _clip("PVP_002_0050.mp4", 200, 210)))
+                self.assertEqual(["PVP_000_0050", "PVP_001_0050", "PVP_002_0050"], [item.shot_name for item in imported.occurrences])
+                self.assertEqual([(0, 110), (90, 200), (200, 210)], [(item.timeline_start, item.timeline_end) for item in imported.occurrences])
+                self.assertEqual([(0, 110), (90, 200), (200, 210)], [(item.source_in, item.source_out) for item in imported.occurrences])
+                self.assertEqual((), imported.import_warnings)
+
+    def test_transition_at_both_clip_edges_preserves_the_real_shot(self) -> None:
+        clip = _clip("PVP_001_0050.mp4", 80, 140).replace("<start>80</start>", "<start>-1</start>", 1).replace("<end>140</end>", "<end>-1</end>", 1)
+        imported = _parse_xml_text(_edit(
+            "<transitionitem><start>80</start><end>100</end><alignment>start-black</alignment></transitionitem>"
+            + clip + "<transitionitem><start>120</start><end>140</end><alignment>end-black</alignment></transitionitem>",
+        ))
+        self.assertEqual(["PVP_001_0050"], [item.shot_name for item in imported.occurrences])
+        self.assertEqual((80, 140), (imported.occurrences[0].timeline_start, imported.occurrences[0].timeline_end))
+        self.assertEqual((), imported.import_warnings)
+
+    def test_unresolved_transition_retains_id_warns_and_preserves_original_source_range(self) -> None:
+        unknown = _clip("PVP_001_0050.mp4", 0, 20).replace("<start>0</start>", "<start>-1</start>", 1).replace("<end>20</end>", "<end>-1</end>", 1)
+        imported = _parse_xml_text(_edit(_clip("PVP_000_0050.mp4", 0, 100), unknown))
+        self.assertEqual({"PVP_000_0050", "PVP_001_0050"}, {item.shot_name for item in imported.occurrences})
+        self.assertEqual(1, len(imported.import_warnings))
+        self.assertIn("PVP_001_0050", imported.import_warnings[0])
+        occurrence = next(item for item in imported.occurrences if item.shot_name == "PVP_001_0050")
+        self.assertEqual((None, None), (occurrence.source_in, occurrence.source_out))
+        row = _shot_row("PVP_001_0050", 1, False)
+        row.start_frame, row.end_frame = 1001, 1100
+        apply_edl_sequence_comparison([row], imported, "PVP", 1000)
+        self.assertTrue(row.edl_is_active)
+        self.assertIsNone(row.edl_proposed_range)
+
+    def test_range_marks_exclude_parked_shots_and_invalid_ranges(self) -> None:
+        imported = _parse_xml_text(_edit(
+            _clip("PVP_000_0050.mp4", 0, 10) + _clip("PVP_001_0050.mp4", 10, 20)
+            + _clip("PVP_002_0050.mp4", 30, 40) + _clip("PVP_003_0050.mp4", 22, 21),
+            marks="<in>5</in><out>20</out>",
+        ))
+        self.assertEqual(["PVP_000_0050", "PVP_001_0050"], [item.shot_name for item in imported.occurrences])
+        self.assertEqual((5, 10, 5, 10), (
+            imported.occurrences[0].timeline_start, imported.occurrences[0].timeline_end,
+            imported.occurrences[0].source_in, imported.occurrences[0].source_out,
+        ))
+
+    def test_nested_sequence_definitions_are_not_imported_as_another_edit(self) -> None:
+        nested = ("<clipitem><name>Nested reference</name><start>10</start><end>20</end>"
+                  "<sequence><name>Source compound</name><media><video><track>"
+                  + _clip("PVP_001_0050.mp4", 0, 10)
+                  + "</track></video></media></sequence></clipitem>")
+        imported = _parse_xml_text(_edit(_clip("PVP_000_0050.mp4", 0, 10) + nested))
+        self.assertEqual(["PVP_000_0050"], [item.shot_name for item in imported.occurrences])
+
+    def test_other_xml_formats_are_rejected_before_building_a_proposal(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Final Cut Pro 7"):
+            _parse_xml_text("<fcpxml><resources/></fcpxml>")
+
+    def test_import_gui_uses_selected_timeline_without_activating_same_number_in_other_section(self) -> None:
+        text = ("<xmeml><sequence><name>Old Edit</name><media><video><track>"
+                + _clip("PVP_000_0050.mp4", 0, 10)
+                + "</track></video></media></sequence><sequence><name>Current Edit</name><media><video><track>"
+                + _clip("PVP_001_0050.mp4", 0, 10)
+                + "</track></video></media></sequence></xmeml>")
+        rows = [_shot_row("PVP_000_0050", 1, True), _shot_row("PVP_001_0050", 2, False)]
+        app = object.__new__(ShotManagerApp)
+        app.current_shot_rows = rows
+        app.edl_import = None
+        app.edl_source_var = Mock()
+        app._get_single_selected_sequence = Mock(return_value="PVP")
+        app._choose_resolve_xml_timeline = Mock(return_value=1)
+        app._rebuild_edl_comparison = Mock(side_effect=lambda: apply_edl_sequence_comparison(rows, app.edl_import, "PVP", 2000))
+        app._set_status = Mock()
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            path = Path(temporary_directory) / "edit.xml"
+            path.write_text(text, encoding="utf-8")
+            with patch("portable_pipe_tools.show_manager.shot_manager_core.filedialog.askopenfilename", return_value=str(path)), patch("portable_pipe_tools.show_manager.shot_manager_core.messagebox") as boxes:
+                app._import_resolve_edl()
+        boxes.showerror.assert_not_called()
+        app._choose_resolve_xml_timeline.assert_called_once_with(("Old Edit", "Current Edit"))
+        self.assertEqual("Current Edit", app.edl_import.timeline_name)
+        self.assertEqual([False, True], [row.edl_is_active for row in rows])
+
+    def test_canceling_timeline_choice_preserves_existing_comparison(self) -> None:
+        text = ("<xmeml><sequence><name>First</name><media><video><track>"
+                + _clip("PVP_000_0050.mp4", 0, 10)
+                + "</track></video></media></sequence><sequence><name>Second</name><media><video><track>"
+                + _clip("PVP_001_0050.mp4", 0, 10)
+                + "</track></video></media></sequence></xmeml>")
+        app = object.__new__(ShotManagerApp)
+        row = _shot_row("PVP_000_0050", 1, True)
+        row.edl_order, row.edl_is_active = 1000, True
+        app.current_shot_rows = [row]
+        previous_import = object()
+        app.edl_import = previous_import
+        app.edl_source_var = Mock()
+        app._get_single_selected_sequence = Mock(return_value="PVP")
+        app._choose_resolve_xml_timeline = Mock(return_value=None)
+        app._rebuild_edl_comparison = Mock()
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            path = Path(temporary_directory) / "edit.xml"
+            path.write_text(text, encoding="utf-8")
+            with patch("portable_pipe_tools.show_manager.shot_manager_core.filedialog.askopenfilename", return_value=str(path)):
+                app._import_resolve_edl()
+        self.assertIs(previous_import, app.edl_import)
+        self.assertEqual((1000, True), (row.edl_order, row.edl_is_active))
+        app.edl_source_var.set.assert_not_called()
+        app._rebuild_edl_comparison.assert_not_called()
+
     def test_frame_range_column_precedes_sequence_and_formats_manifest_frames(self) -> None:
         column_keys = list(COLUMN_TITLES)
 
@@ -131,7 +408,7 @@ class ShotManagerEdlTests(unittest.TestCase):
           <clipitem><name>Reference Slate.mp4</name><start>40</start><end>45</end><enabled>TRUE</enabled></clipitem>
         </track>
         <track>
-          <clipitem><name>JNG_000_9999.Layer1.mp4</name><start>0</start><end>10</end><enabled>TRUE</enabled></clipitem>
+          <clipitem><name>JNG_000_9999.Layer1.mp4</name><start>0</start><end>5</end><enabled>TRUE</enabled></clipitem>
         </track>
       </video>
     </media>
@@ -203,7 +480,7 @@ class ShotManagerEdlTests(unittest.TestCase):
         self.assertEqual(clip_names[0], edl_import.occurrences[0].source_name)
         self.assertEqual(tuple(clip_names[5:]), edl_import.unrecognized_clip_names)
 
-    def test_parse_selects_one_timeline_by_all_enabled_tracks_with_stable_ties(self) -> None:
+    def test_parse_requires_explicit_timeline_and_keeps_only_visible_tracks(self) -> None:
         xml_text = """<xmeml>
 <sequence><name>Other Edit</name><media><video><track>
 <clipitem><name>PVP_001_0001.mp4</name><start>0</start><end>10</end></clipitem>
@@ -233,16 +510,21 @@ class ShotManagerEdlTests(unittest.TestCase):
 <clipitem><name>Disabled track slate.mp4</name><start>50</start><end>60</end></clipitem>
 </track>
 </video></media></sequence></xmeml>"""
+        xml_text = _with_frame_dimensions(xml_text)
         with tempfile.TemporaryDirectory() as temporary_directory:
             xml_path = Path(temporary_directory) / "edit.xml"
             xml_path.write_text(xml_text, encoding="utf-8")
-            edl_import = parse_resolve_edl_xml(xml_path)
+            with self.assertRaises(ResolveTimelineSelectionRequired) as context:
+                parse_resolve_edl_xml(xml_path)
+            self.assertEqual(("Other Edit", "Chosen Edit"), context.exception.timeline_names)
+            edl_import = parse_resolve_edl_xml(xml_path, timeline_index=1)
 
         self.assertEqual("Chosen Edit", edl_import.timeline_name)
         self.assertEqual([
-            "PVP_021_0125", "PVP_016_0050", "PVP_020_0050", "PVP_015_0300", "PVP_021_0050",
+            "PVP_021_0125", "PVP_016_0050", "PVP_021_0050",
         ], [occurrence.shot_name for occurrence in edl_import.occurrences])
-        self.assertEqual([1, 2, 3, 4, 5], [occurrence.edit_index for occurrence in edl_import.occurrences])
+        self.assertEqual([1, 2, 3], [occurrence.edit_index for occurrence in edl_import.occurrences])
+        self.assertEqual(("PVP_020_0050", "PVP_015_0300"), edl_import.covered_shot_names)
         self.assertEqual(("Chosen slate.mp4",), edl_import.unrecognized_clip_names)
 
     def test_multitrack_major_minor_proposal_preserves_distinct_shots_and_export_ranges(self) -> None:
@@ -256,6 +538,7 @@ class ShotManagerEdlTests(unittest.TestCase):
 <clipitem><name>PVP_015_0300.mp4</name><start>15</start><end>40</end><in>90</in><out>115</out></clipitem>
 <clipitem><name>PVP_021_0125.mp4</name><start>60</start><end>80</end><in>5</in><out>25</out></clipitem>
 </track></video></media></sequence></xmeml>"""
+        xml_text = _with_frame_dimensions(xml_text)
         rows = [
             _shot_row("PVP_015_0300", 900, False),
             _shot_row("PVP_020_0050", 905, False),
@@ -292,15 +575,15 @@ class ShotManagerEdlTests(unittest.TestCase):
 
         self.assertEqual([202, 203, 201, 204, 205], [row.edl_order for row in rows])
         self.assertEqual([True, True, True, True, False], [row.edl_is_active for row in rows])
-        self.assertEqual(((1051, 1070), (1091, 1115)), rows[0].edl_frame_ranges)
-        self.assertEqual((4, 1, 1), (
+        self.assertEqual(((1091, 1115),), rows[0].edl_frame_ranges)
+        self.assertEqual((4, 1, 0), (
             summary.active_count, summary.inactive_count, summary.return_cut_count,
         ))
         self.assertEqual((), summary.missing_shot_names)
         self.assertEqual([row.shot_name for row in rows], [shot["shot_name"] for shot in updated["shots"]])
         self.assertEqual([202, 203, 201, 204, 205], [shot["order"] for shot in updated["shots"]])
         self.assertEqual([
-            (1041, 1125), (2001, 2050), (3011, 3050), (4001, 4035), (5001, 5200),
+            (1081, 1125), (2011, 2050), (3011, 3050), (4001, 4035), (5001, 5200),
         ], [(shot["start_frame"], shot["end_frame"]) for shot in updated["shots"]])
 
     def test_per_sequence_proposal_numbers_active_then_inactive_shots(self) -> None:

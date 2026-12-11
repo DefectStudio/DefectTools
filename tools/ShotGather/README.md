@@ -1,0 +1,76 @@
+# ShotGather
+
+Standalone Windows tool for gathering a show's active beauty MP4 or MOV renders, using the sequence JSON manifests exported by QuickWidgetTools.
+
+## Start
+
+Double-click **ShotGather.bat**. The entire folder is portable: copy **ShotGather**, including `runtime`, to another Windows x64 computer. Python, Qt and their native dependencies are included. No Unreal session, system Python, package installation or internet connection is required.
+
+Windows 10 version 1809 or newer / Windows 11, x64. See `runtime/runtime_provenance.json` and `runtime/licenses/THIRD_PARTY_NOTICES.txt` for the bundled versions, upstream sources and licenses.
+
+## Use
+
+1. Choose the **defect Dropbox root** on that computer, for example `K:\Defect Dropbox\defect`, and click **Find shows**.
+2. Select a **show** and **MP4** or **MOV**. The tool reads its sequence manifests and scans active renders.
+3. Review the ordered shot list and missing-file status. **Show inactive**, the sequence selector and the search box filter the table; they do not change which shots Gather Show includes.
+4. Click **Gather Show MOV/MP4**. The manifests are reloaded immediately before gathering, so active status/order changes since the preview are respected.
+
+**Write gather report** is off by default. Enable the small checkbox at the bottom only when you want a `_ShotGather_report*.json` in the output folder. This choice is not remembered across launches.
+
+The root and selected show/format are remembered per computer under `%LOCALAPPDATA%\DefectTools\ShotGather`. Nothing is saved into the application folder or back to the source manifests.
+
+## Input and behavior
+
+Shows are folders under the selected root with a `sequences` directory. For each sequence, the tool reads only the canonical file, for example:
+
+```text
+<root>\pvplaunch\sequences\EVO\evo_sequence_shots_manifest.json
+<root>\pvplaunch\sequences\POD\pod_sequence_shots_manifest.json
+<root>\pvplaunch\sequences\PVP\pvp_sequence_shots_manifest.json
+<root>\pvplaunch\sequences\TOR\tor_sequence_shots_manifest.json
+```
+
+It uses `shots[].shot_name`, `order` and `is_active` (`is_active_value` is supported for legacy files). Full shot names are kept intact: `PVP_000_0050` and `PVP_001_0050` are distinct shots and folders. Malformed manifests, duplicate IDs and conflicting active fields are reported rather than guessed. `_updated.json` import proposals are not live inputs. The `ZZZ` development sequence is excluded, matching the widget.
+
+All source paths are rebuilt from the selected root. Absolute paths recorded by another workstation in a manifest are ignored.
+
+Gathering follows `GatherhShowMP4Button` / `gather_show_active_beauty_mp4s.run`:
+
+- Includes only manifest-active shots across the whole show, globally sorted by order, sequence and full shot identity.
+- Looks directly in `<show>\sequences\<SEQ>\<FULL_SHOT_NAME>\lite\unreal\_output`.
+- Chooses the **newest modification time** among files containing `beauty` and matching the selected extension. This is not highest-version selection, Hero flag selection, conversion or trimming. The widget itself defaults to MP4; this tool also exposes the helper's MOV option.
+- Copies into `<show>\sequences\_output\YYYYMMDD_HHMM_heroMP4s` or `_heroMOVs`.
+- Prefixes media with its manifest order, for example `2000_PVP_020_0050_beauty_v003.mp4`. Padding has a three-digit minimum and does not truncate larger numbers.
+- Preserves file metadata and never overwrites existing gathered media. Same-minute repeats get unique alternate filenames, matching the widget's collision naming.
+- Shows missing outputs and copy errors in Details, then opens the output folder when at least one file was copied. A JSON report is written only if **Write gather report** is checked.
+
+Cancel keeps completed copies and removes the current partial copy. Source renders and manifests are never changed.
+
+## Bypass and Gather All Shots
+
+The small **Bypass and Gather All Shots** checkbox is at the bottom and starts **off** every launch. When checked:
+
+- No manifests are read, even if they are missing, malformed or stale. Active status and shot-order values are ignored.
+- Every valid shot folder under the show's sequence folders is included, including valid development/test shot folders. Full names such as `PVP_000_0050` and `PVP_001_0050` stay distinct.
+- It takes the newest beauty **MP4** by modification time directly from each shot's `lite\unreal\_output` folder. It never searches `_latestmp4` or other subfolders. The format selector is fixed to MP4 in this mode.
+- Files keep their **original filenames**, with no order prefix. For example, `EVO_000_0010_beauty_v029.mp4` is copied with that exact name.
+- A fresh output folder is used for every bypass gather, including repeated gathers within the same minute. If two source shots use an identical filename in one gather, the conflicting copy is skipped and shown in Details; existing files are never overwritten or renamed.
+
+Uncheck bypass to return to manifest order and active-status gathering. The last normal MP4/MOV selection is restored. Neither bypass nor report opt-in is saved as a default.
+
+## Diagnostics and testing
+
+Commands use the included interpreter from this folder:
+
+```bat
+runtime\python.exe -B launch_shotgather.py --diagnose
+runtime\python.exe -B launch_shotgather.py --preview --root "K:\Defect Dropbox\defect" --show pvplaunch --format mp4
+runtime\python.exe -B launch_shotgather.py --preview --root "K:\Defect Dropbox\defect" --show pvplaunch --bypass-all-shots
+runtime\python.exe -B -m unittest discover -s tests -v
+```
+
+`--preview` is read-only. `--gather` with the same root/show/format arguments performs the copy without opening the GUI. A partial/missing-media CLI gather returns exit code 3.
+
+Add `--bypass-all-shots` to ignore manifests and preserve MP4 filenames. Add `--write-report` only when a JSON report is wanted; it defaults off in both modes.
+
+For isolated testing, set `SHOTGATHER_DATA_DIR` to a separate settings/log directory and `TEMP`/`TMP` to your scratch directory. GUI logs are in `ShotGather.log` under the data directory. The bundled runtime runs in isolated mode and does not use `PYTHONPATH` or system site packages.
