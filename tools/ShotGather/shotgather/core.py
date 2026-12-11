@@ -67,6 +67,7 @@ class GatherPlan:
     extension: str
     entries: tuple[GatherEntry, ...]
     warnings: tuple[str, ...] = ()
+    scanned: bool = True
 
     @property
     def bypass_manifests(self) -> bool:
@@ -262,6 +263,16 @@ def _scan_one(shot: Shot, extension: str) -> GatherEntry:
     return GatherEntry(shot, source, "ready", size)
 
 
+def prepare_plan(manifest: ShowManifest, extension: str = "mp4") -> GatherPlan:
+    """Build the shot list without touching any shot's render folder or files."""
+    extension = "mp4" if manifest.bypass_manifests else normalize_extension(extension)
+    entries = tuple(
+        GatherEntry(shot, None, "unscanned" if shot.active else "inactive")
+        for shot in manifest.shots
+    )
+    return GatherPlan(manifest, extension, entries, manifest.warnings, scanned=False)
+
+
 def scan_renders(manifest: ShowManifest, extension: str = "mp4", *,
                  cancel: Cancel | None = None, progress: Progress | None = None) -> GatherPlan:
     extension = "mp4" if manifest.bypass_manifests else normalize_extension(extension)
@@ -415,8 +426,10 @@ def plan_summary(plan: GatherPlan) -> dict:
         "shots": len(plan.manifest.shots),
         "active": None if plan.bypass_manifests else len(plan.active_entries),
         "included": len(plan.active_entries),
-        "ready": plan.ready_count, "missing": len(plan.active_entries) - plan.ready_count,
-        "bytes": plan.total_bytes, "warnings": list(plan.warnings),
+        "scanned": plan.scanned,
+        "ready": plan.ready_count if plan.scanned else None,
+        "missing": len(plan.active_entries) - plan.ready_count if plan.scanned else None,
+        "bytes": plan.total_bytes if plan.scanned else None, "warnings": list(plan.warnings),
         "entries": [{"order": None if plan.bypass_manifests else item.shot.order,
                      "sequence": item.shot.sequence, "shot": item.shot.name,
                      "active": None if plan.bypass_manifests else item.shot.active, "status": item.status,

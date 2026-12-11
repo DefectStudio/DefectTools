@@ -122,8 +122,10 @@ class MainWindow(QMainWindow):
         root_label = QLabel("DEFECT DROPBOX ROOT")
         root_label.setObjectName("section")
         panel_grid.addWidget(root_label, 0, 0, 1, 4)
-        default_root = "K:\\Defect Dropbox\\defect" if Path("K:/Defect Dropbox/defect").is_dir() else ""
-        self.root_edit = QLineEdit(str(initial_root or self.settings.get("root", default_root)))
+        selected_root = initial_root or self.settings.get("root")
+        if not selected_root:
+            selected_root = "K:\\Defect Dropbox\\defect" if Path("K:/Defect Dropbox/defect").is_dir() else ""
+        self.root_edit = QLineEdit(str(selected_root))
         self.root_edit.setPlaceholderText("Choose the defect Dropbox folder on this computer")
         panel_grid.addWidget(self.root_edit, 1, 0, 1, 2)
         self.browse_button = QPushButton("Browse…")
@@ -247,7 +249,7 @@ class MainWindow(QMainWindow):
         self.root_edit.returnPressed.connect(self._find_shows)
         self.root_edit.textChanged.connect(self._root_changed)
         self.show_combo.currentIndexChanged.connect(self._load_show)
-        self.format_combo.currentIndexChanged.connect(self._scan)
+        self.format_combo.currentIndexChanged.connect(self._format_changed)
         self.reload_button.clicked.connect(self._load_show)
         self.scan_button.clicked.connect(self._scan)
         self.sequence_combo.currentIndexChanged.connect(self._fill_table)
@@ -279,7 +281,9 @@ class MainWindow(QMainWindow):
         self.inactive_check.setEnabled(not self.bypass_check.isChecked())
         self.reload_button.setEnabled(not busy and self.show_combo.currentData() is not None)
         self.scan_button.setEnabled(not busy and self.manifest is not None)
-        self.gather_button.setEnabled(not busy and self.plan is not None and self.plan.ready_count > 0)
+        can_gather = (self.plan is not None and bool(self.plan.active_entries)
+                      and (not self.plan.scanned or self.plan.ready_count > 0))
+        self.gather_button.setEnabled(not busy and can_gather)
         self.cancel_button.setEnabled(busy)
 
     def _mode_changed(self, checked):
@@ -420,14 +424,27 @@ class MainWindow(QMainWindow):
         extension = "mp4" if bypass else self.format_combo.currentData()
         self._clear_show()
         self._save_settings()
-        self._start(lambda progress, cancel: core.scan_renders(
-                    core.load_show(show_root, bypass_manifests=bypass), extension,
-                    progress=progress, cancel=cancel), self._set_plan,
-                    "Finding all shot folders and scanning beauty MP4s…" if bypass else "Reading manifests and scanning active renders…")
+        self._start(lambda progress, cancel: core.prepare_plan(
+                    core.load_show(show_root, bypass_manifests=bypass), extension), self._set_plan,
+                    "Loading shot folders…" if bypass else "Reading shot manifests…")
+
+    def _format_changed(self, *_):
+        if self.worker or self.manifest is None:
+            return
+        extension = "mp4" if self.bypass_check.isChecked() else self.format_combo.currentData()
+        self._set_plan(core.prepare_plan(self.manifest, extension))
+        self._save_settings()
 
     def _scan(self, *_):
-        if not self.worker and self.show_combo.currentData() is not None:
-            self._load_show()
+        if self.worker or self.manifest is None or self._selected_show_root() is None:
+            return
+        manifest = self.manifest
+        extension = "mp4" if manifest.bypass_manifests else self.format_combo.currentData()
+        # Keep the loaded rows visible while the explicit render scan runs.
+        self._set_plan(core.prepare_plan(manifest, extension))
+        self._start(lambda progress, cancel: core.scan_renders(
+                    manifest, extension, progress=progress, cancel=cancel), self._set_plan,
+                    "Scanning render folders…")
 
     def _set_plan(self, plan):
         self.plan = plan
@@ -439,7 +456,11 @@ class MainWindow(QMainWindow):
         self.stat_values["sequences"].setText(str(sequence_count))
         self.stat_values["shots"].setText(str(len(self.manifest.shots)))
         self.stat_values["active"].setText(str(self.manifest.active_count))
-        self.stat_values["ready"].setText(f"{plan.ready_count} / {self.manifest.active_count}")
+        self.stat_values["ready"].setText(f"{plan.ready_count} / {self.manifest.active_count}"
+                                           if plan.scanned else "Not scanned")
+        self.stat_values["ready"].setStyleSheet("" if plan.scanned else "color: #9daabd;")
+        self.progress.setRange(0, 1)
+        self.progress.setValue(1 if plan.scanned else 0)
         previous = self.sequence_combo.currentData()
         self.sequence_combo.blockSignals(True)
         self.sequence_combo.clear()
@@ -456,11 +477,15 @@ class MainWindow(QMainWindow):
             self._log(f"Manifest: {manifest}")
         for warning in plan.warnings:
             self._log(f"Warning: {warning}")
-        missing = [entry for entry in plan.active_entries if entry.source is None]
+        missing = [entry for entry in plan.active_entries if plan.scanned and entry.source is None]
         for entry in missing:
             self._log(f"{entry.shot.name}: {entry.message}")
-        ready_text = (f"{plan.ready_count} beauty MP4s ready · all shots" if bypass
-                      else f"{plan.ready_count} active beauty {plan.extension.upper()}s ready")
+        if plan.scanned:
+            ready_text = (f"{plan.ready_count} beauty MP4s ready · all shots" if bypass
+                          else f"{plan.ready_count} active beauty {plan.extension.upper()}s ready")
+        else:
+            ready_text = (f"{len(self.manifest.shots)} shot folders loaded · render folders not scanned" if bypass
+                          else f"{len(self.manifest.shots)} shots loaded ({self.manifest.active_count} active) · render folders not scanned")
         self.status_label.setText(ready_text
                                   + (f" · {len(missing)} missing" if missing else "")
                                   + (f" · {len(plan.warnings)} manifest warning{'s' if len(plan.warnings) != 1 else ''}" if plan.warnings else ""))
@@ -485,7 +510,7 @@ class MainWindow(QMainWindow):
         self.table.setColumnHidden(0, bypass)
         self.table.horizontalHeaderItem(3).setText("Included" if bypass else "Active")
         self.table.setRowCount(len(entries))
-        statuses = {"ready": "Ready", "inactive": "Inactive", "missing_folder": "Folder missing",
+        statuses = {"ready": "Ready", "unscanned": "Not scanned", "inactive": "Inactive", "missing_folder": "Folder missing",
                     "missing_media": f"No beauty {self.plan.extension.upper()}", "error": "Read error"}
         for row, entry in enumerate(entries):
             values = ("—" if bypass else str(entry.shot.order), entry.shot.sequence, entry.shot.name,
@@ -496,9 +521,11 @@ class MainWindow(QMainWindow):
                 if not entry.shot.active:
                     item.setForeground(QColor("#7d8999"))
                 elif column == 5:
-                    item.setForeground(QColor("#b1e681" if entry.status == "ready" else "#edbf76"))
+                    color = "#b1e681" if entry.status == "ready" else ("#9daabd" if entry.status == "unscanned" else "#edbf76")
+                    item.setForeground(QColor(color))
                 if column == 4:
-                    item.setToolTip(str(entry.source) if entry.source else entry.message)
+                    item.setToolTip("Click Scan renders or Gather to check this shot's render folder."
+                                    if entry.status == "unscanned" else (str(entry.source) if entry.source else entry.message))
                 self.table.setItem(row, column, item)
         self.table.setSortingEnabled(True)
         self.table.sortItems(2 if bypass else 0, Qt.SortOrder.AscendingOrder)

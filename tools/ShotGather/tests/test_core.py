@@ -619,6 +619,107 @@ class ShotGatherCoreTests(unittest.TestCase):
         self.assertFalse(self.load().bypass_manifests)
         self.assertFalse(self.plan().bypass_manifests)
 
+    def test_prepare_plan_loads_order_and_active_rows_without_render_io(self):
+        self.manifest("PVP", [
+            self.row("PVP_000_0050", 2001, False),
+            self.row("PVP_001_0050", 2000, True),
+        ])
+        loaded = self.load()
+        with mock.patch.object(core, "_scan_one", side_effect=AssertionError("Unexpected render scan")), \
+                mock.patch.object(Path, "iterdir", side_effect=AssertionError("Unexpected directory listing")), \
+                mock.patch.object(Path, "stat", side_effect=AssertionError("Unexpected file metadata lookup")):
+            plan = core.prepare_plan(loaded, "MP4")
+        self.assertFalse(plan.scanned)
+        self.assertEqual(plan.extension, "mp4")
+        self.assertEqual([entry.shot.name for entry in plan.entries], ["PVP_001_0050", "PVP_000_0050"])
+        self.assertEqual([entry.status for entry in plan.entries], ["unscanned", "inactive"])
+        self.assertTrue(all(entry.source is None and entry.size == 0 for entry in plan.entries))
+        self.assertEqual(plan.manifest, loaded)
+        self.assertFalse(any(shot.output_folder.exists() for shot in loaded.shots))
+
+    def test_prepare_bypass_plan_does_not_inspect_render_folders_and_forces_mp4(self):
+        for name in ("PVP_000_0050", "PVP_001_0050"):
+            (self.sequences_root / "PVP" / name).mkdir(parents=True)
+        loaded = core.load_show(self.show_root, bypass_manifests=True)
+        with mock.patch.object(core, "_scan_one", side_effect=AssertionError("Unexpected render scan")), \
+                mock.patch.object(Path, "iterdir", side_effect=AssertionError("Unexpected directory listing")), \
+                mock.patch.object(Path, "stat", side_effect=AssertionError("Unexpected file metadata lookup")):
+            plan = core.prepare_plan(loaded, "mov")
+        self.assertTrue(plan.bypass_manifests)
+        self.assertFalse(plan.scanned)
+        self.assertEqual(plan.extension, "mp4")
+        self.assertEqual([entry.status for entry in plan.entries], ["unscanned", "unscanned"])
+        self.assertTrue(all(entry.source is None for entry in plan.entries))
+        self.assertFalse(any(shot.output_folder.exists() for shot in loaded.shots))
+
+    def test_prepare_plan_validates_normal_format_without_scanning(self):
+        self.manifest("POD", [self.row("POD_000_0050", 1000)])
+        with mock.patch.object(core, "_scan_one", side_effect=AssertionError("Unexpected render scan")):
+            self.assertEqual(core.prepare_plan(self.load(), ".MOV").extension, "mov")
+            with self.assertRaises(ValueError):
+                core.prepare_plan(self.load(), "avi")
+
+    def test_unscanned_summary_does_not_claim_shots_are_missing(self):
+        self.manifest("POD", [self.row("POD_000_0050", 1000)])
+        plan = core.prepare_plan(self.load())
+        summary = core.plan_summary(plan)
+        self.assertFalse(summary["scanned"])
+        self.assertEqual(summary["active"], 1)
+        self.assertEqual(summary["included"], 1)
+        self.assertIsNone(summary["ready"])
+        self.assertIsNone(summary["missing"])
+        self.assertIsNone(summary["bytes"])
+        self.assertEqual(summary["entries"][0]["status"], "unscanned")
+
+    def test_unscanned_bypass_summary_does_not_invent_manifest_status(self):
+        (self.sequences_root / "PVP" / "PVP_001_0050").mkdir(parents=True)
+        summary = core.plan_summary(core.prepare_plan(core.load_show(self.show_root, bypass_manifests=True)))
+        self.assertEqual(summary["mode"], "all_shots")
+        self.assertFalse(summary["scanned"])
+        self.assertIsNone(summary["active"])
+        self.assertIsNone(summary["entries"][0]["order"])
+        self.assertIsNone(summary["entries"][0]["active"])
+        self.assertIsNone(summary["missing"])
+
+    def test_explicit_scan_replaces_unscanned_status_with_available_or_missing(self):
+        self.manifest("PVP", [self.row("PVP_000_0050", 2000), self.row("PVP_001_0050", 2001)])
+        loaded = self.load()
+        pending = core.prepare_plan(loaded)
+        expected = self.render("PVP_000_0050", data=b"render-created-after-list-load")
+        scanned = core.scan_renders(loaded)
+        self.assertFalse(pending.scanned)
+        self.assertTrue(scanned.scanned)
+        self.assertEqual([entry.status for entry in scanned.entries], ["ready", "missing_folder"])
+        self.assertEqual(scanned.entries[0].source, expected)
+        summary = core.plan_summary(scanned)
+        self.assertTrue(summary["scanned"])
+        self.assertEqual(summary["ready"], 1)
+        self.assertEqual(summary["missing"], 1)
+        self.assertEqual(summary["bytes"], len(b"render-created-after-list-load"))
+
+    def test_gather_accepts_unscanned_plan_and_selects_current_source(self):
+        self.manifest("POD", [self.row("POD_000_0050", 1000)])
+        pending = core.prepare_plan(self.load())
+        source = self.render("POD_000_0050", data=b"new-render-after-list-load")
+        result = core.gather(pending, now=self.clock)
+        self.assertEqual(len(result.copied), 1)
+        self.assertEqual(result.copied[0].source, source)
+        self.assertEqual(result.copied[0].destination.name, "1000_" + source.name)
+        self.assertEqual(result.copied[0].destination.read_bytes(), b"new-render-after-list-load")
+        self.assertIsNone(result.report_path)
+
+    def test_gather_accepts_unscanned_bypass_plan_without_renaming(self):
+        (self.sequences_root / "PVP" / "PVP_001_0050").mkdir(parents=True)
+        pending = core.prepare_plan(core.load_show(self.show_root, bypass_manifests=True), "mov")
+        source = self.render("PVP_001_0050", "PVP_001_0050_beauty_v029.mp4", b"direct-latest")
+        nested = source.parent / "_latestmp4"
+        nested.mkdir()
+        (nested / "PVP_001_0050_beauty_v999.mp4").write_bytes(b"must-not-copy")
+        result = core.gather(pending, now=self.clock)
+        self.assertEqual(result.copied[0].destination.name, source.name)
+        self.assertEqual(result.copied[0].destination.read_bytes(), b"direct-latest")
+        self.assertIsNone(result.report_path)
+
 
 if __name__ == "__main__":
     unittest.main()

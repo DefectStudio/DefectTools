@@ -11,9 +11,12 @@ Windows 10 version 1809 or newer / Windows 11, x64. See `runtime/runtime_provena
 ## Use
 
 1. Choose the **defect Dropbox root** on that computer, for example `K:\Defect Dropbox\defect`, and click **Find shows**.
-2. Select a **show** and **MP4** or **MOV**. The tool reads its sequence manifests and scans active renders.
-3. Review the ordered shot list and missing-file status. **Show inactive**, the sequence selector and the search box filter the table; they do not change which shots Gather Show includes.
-4. Click **Gather Show MOV/MP4**. The manifests are reloaded immediately before gathering, so active status/order changes since the preview are respected.
+2. Select a **show** and **MP4** or **MOV**. The shot list appears after reading its sequence manifests. Render folders are not inspected at startup.
+3. Review the ordered shot list. Media status and the ready count say **Not scanned** until you click **Scan renders** or **Gather**. **Show inactive**, the sequence selector and the search box filter the table; they do not change which shots Gather Show includes.
+4. Optionally click **Scan renders** to check the loaded shots' latest files and missing outputs. The shot list stays visible while this runs. **Reload manifests** refreshes shot data without scanning renders.
+5. Click **Gather Show MOV/MP4** when ready. Gathering can be started without a prior scan; it reloads the manifests, scans and copies, so active status/order changes since loading the list are respected.
+
+Changing the show, render format or bypass mode does not trigger a render scan. Changing format clears previous file-readiness results to **Not scanned**. In bypass mode, loading discovers shot-folder names only; `_output` folders are checked only by **Scan renders** or **Gather**.
 
 **Write gather report** is off by default. Enable the small checkbox at the bottom only when you want a `_ShotGather_report*.json` in the output folder. This choice is not remembered across launches.
 
