@@ -508,12 +508,12 @@ class ShotGatherCoreTests(unittest.TestCase):
             loaded = core.load_show(self.show_root, bypass_manifests=True)
         self.assertEqual([shot.name for shot in loaded.shots], ["POD_000_0050"])
 
-    def test_bypass_includes_valid_development_sequence_shot_folders(self):
+    def test_bypass_excludes_zzz_but_keeps_other_valid_shot_folders(self):
         self.render("POD_000_0050")
         self.render("ZZZ_001_0050")
         self.render("XXX_000_0100")
         self.assertEqual({entry.shot.name for entry in self.bypass_plan().entries},
-                         {"POD_000_0050", "ZZZ_001_0050", "XXX_000_0100"})
+                         {"POD_000_0050", "XXX_000_0100"})
 
     def test_bypass_ignores_nonshot_and_wrong_sequence_folders(self):
         self.render("PVP_000_0050")

@@ -4,7 +4,7 @@ Standalone Windows tool for gathering a show's active beauty MP4 or MOV renders,
 
 ## Start
 
-Double-click **ShotGather.bat**. The entire folder is portable: copy **ShotGather**, including `runtime`, to another Windows x64 computer. Python, Qt and their native dependencies are included. No Unreal session, system Python, package installation or internet connection is required.
+Double-click **ShotGather.bat**. The entire folder is portable: copy **ShotGather**, including `runtime`, to another Windows x64 computer. Python, Qt and their native dependencies are included. Local gathering works offline with the included runtime. Publishing requires an ftrack connection.
 
 Windows 10 version 1809 or newer / Windows 11, x64. See `runtime/runtime_provenance.json` and `runtime/licenses/THIRD_PARTY_NOTICES.txt` for the bundled versions, upstream sources and licenses.
 
@@ -54,12 +54,35 @@ Cancel keeps completed copies and removes the current partial copy. Source rende
 The small **Bypass and Gather All Shots** checkbox is at the bottom and starts **off** every launch. When checked:
 
 - No manifests are read, even if they are missing, malformed or stale. Active status and shot-order values are ignored.
-- Every valid shot folder under the show's sequence folders is included, including valid development/test shot folders. Full names such as `PVP_000_0050` and `PVP_001_0050` stay distinct.
+- **ZZZ is always excluded** for every user in both modes, including the CLI, Nightly publishing and Dailies. All other valid shot folders are included. Full names such as `PVP_000_0050` and `PVP_001_0050` stay distinct.
 - It takes the newest beauty **MP4** by modification time directly from each shot's `lite\unreal\_output` folder. It never searches `_latestmp4` or other subfolders. The format selector is fixed to MP4 in this mode.
 - Files keep their **original filenames**, with no order prefix. For example, `EVO_000_0010_beauty_v029.mp4` is copied with that exact name.
 - A fresh output folder is used for every bypass gather, including repeated gathers within the same minute. If two source shots use an identical filename in one gather, the conflicting copy is skipped and shown in Details; existing files are never overwritten or renamed.
 
 Uncheck bypass to return to manifest order and active-status gathering. The last normal MP4/MOV selection is restored. Neither bypass nor report opt-in is saved as a default.
+
+## Nightly publishing and Dailies
+
+1. Gather the show as **MP4**. Leave bypass off to use the active manifest shots and their Shot Order Numbers.
+2. Select **Publish to Ftrack**. Check the account, show and counts, then confirm. Only successfully copied MP4s from this gather are eligible. You can retry in the same window after a partial upload.
+3. Select **Create Dailys**. Confirm the number of verified versions and any exclusions. The resulting version list is under **Lists > Dailies > Nightly Review - YYYYMMDD - HHMM**. The timestamp comes from the gather folder. A numbered bypass folder gets its own numbered list.
+
+Each user needs the Defect ftrack MCP configured in their Windows profile, saved credentials and publish permissions. Put FFmpeg and FFprobe on PATH for new uploads. Use H.264 8-bit 4:2:0 MP4s. The tool uses the MCP server's session function in its Python environment. It does not require an open ftrack browser tab. Gathering still works without an ftrack setup. The review action creates an internal version list and sends no invitations.
+
+The active project must match the show folder by name or full name, and the sequence must exist under **Sequences**. Missing sequences are reported and skipped. Ambiguous destinations stop the preview. Missing shots start as **Not Started**. Missing **Nightly** tasks use **Rendering** and **WIP**. The new version is a **Render** named **Nightly** linked to that task. Omitted shots are excluded. Manifest gathers update the project's numeric **Shot Order Number** field (`shot_order`). Bypass gathers leave shot order unchanged.
+
+A retry matches the shot, Nightly task, gather folder and filename. A different gather makes a new version. Reviews use only verified Nightly uploads from this gather. Rerunning the same review can add recovered uploads and repair its version order values without uploading the media again or creating duplicate versions. A list containing unrelated versions is left alone. Use the list for meeting notes on these exact versions.
+
+**Create Dailys** also maintains a numeric **Shot Order Number** field (`shot_order`) on the versions included in the list. It uses the gathered manifest order. In bypass mode, it uses the shot's existing ftrack order without changing the shot; if no order is available, it leaves the version's existing value unchanged. The preview describes the field setup and order updates before you confirm.
+
+The first confirmed review for a project can create this project-specific version field, with the same read and write roles as the shot's order field. An account permitted to configure custom attributes may be needed for this first setup. Existing compatible numeric version fields are reused.
+
+ftrack's selected **Versions view** controls the displayed order; the list stores membership rather than a fixed playback or spreadsheet order. To use shot order:
+
+1. Refresh the ftrack page after the version field is first added.
+2. Open **gear > Sort > Version > Shot Order Number** and leave **Reverse** unchecked for ascending numeric order.
+3. Open the view dropdown (shown as **Default** in the standard view), select **Save as**, and save a view such as **Nightly Shot Order**.
+4. Use that saved view for subsequent Nightly lists. Creating a list does not switch the selected view or overwrite its sorting.
 
 ## Diagnostics and testing
 

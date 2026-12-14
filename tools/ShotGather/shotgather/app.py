@@ -216,7 +216,7 @@ class MainWindow(QMainWindow):
         gather_options = QHBoxLayout()
         self.bypass_check = QCheckBox("Bypass and Gather All Shots")
         self.bypass_check.setObjectName("gatherOption")
-        self.bypass_check.setToolTip("Ignore all manifests and active flags. Gather the newest beauty MP4 directly from each shot's _output folder, keeping its original filename.")
+        self.bypass_check.setToolTip("Skip ZZZ and ignore manifest active flags. Gather the newest beauty MP4 directly from each shot's _output folder, keeping its original filename.")
         self.bypass_check.setChecked(bool(initial_bypass))
         self.report_check = QCheckBox("Write gather report")
         self.report_check.setObjectName("gatherOption")
@@ -232,7 +232,7 @@ class MainWindow(QMainWindow):
         self.status_label = QLabel("Ready")
         self.status_label.setObjectName("muted")
         self.status_label.setWordWrap(True)
-        bottom.addWidget(self.status_label, 1)
+        layout.addWidget(self.status_label)
         self.open_button = QPushButton("Open output")
         self.open_button.setEnabled(False)
         self.cancel_button = QPushButton("Cancel")
@@ -240,9 +240,17 @@ class MainWindow(QMainWindow):
         self.gather_button = QPushButton("Gather Show MOV/MP4")
         self.gather_button.setObjectName("primary")
         self.gather_button.setToolTip("Gather all active shots from the latest manifests. Copies newest beauty files by modification time.")
+        self._publish_request = None
+        self.publish_button = QPushButton("Publish to Ftrack")
+        self.dailies_button = QPushButton("Create Dailys")
+        self.publish_button.setToolTip("Gather MP4s first.")
+        self.dailies_button.setToolTip("Gather MP4s first.")
+        bottom.addWidget(self.gather_button)
+        bottom.addWidget(self.publish_button)
+        bottom.addWidget(self.dailies_button)
+        bottom.addStretch(1)
         bottom.addWidget(self.open_button)
         bottom.addWidget(self.cancel_button)
-        bottom.addWidget(self.gather_button)
         layout.addLayout(bottom)
         self.browse_button.clicked.connect(self._browse)
         self.find_shows_button.clicked.connect(self._find_shows)
@@ -257,6 +265,8 @@ class MainWindow(QMainWindow):
         self.inactive_check.toggled.connect(self._fill_table)
         self.details_button.toggled.connect(self.details.setVisible)
         self.gather_button.clicked.connect(self._gather)
+        self.publish_button.clicked.connect(lambda: self._preview_ftrack("publish"))
+        self.dailies_button.clicked.connect(lambda: self._preview_ftrack("dailies"))
         self.cancel_button.clicked.connect(self._cancel)
         self.open_button.clicked.connect(self._open_output)
         self.bypass_check.toggled.connect(self._mode_changed)
@@ -284,6 +294,9 @@ class MainWindow(QMainWindow):
         can_gather = (self.plan is not None and bool(self.plan.active_entries)
                       and (not self.plan.scanned or self.plan.ready_count > 0))
         self.gather_button.setEnabled(not busy and can_gather)
+        ready = not busy and self._publish_request is not None
+        self.publish_button.setEnabled(ready)
+        self.dailies_button.setEnabled(ready)
         self.cancel_button.setEnabled(busy)
 
     def _mode_changed(self, checked):
@@ -357,6 +370,7 @@ class MainWindow(QMainWindow):
             self._find_shows()
 
     def _clear_show(self):
+        self._set_publish_source(None)
         self.manifest = None
         self.plan = None
         self.table.setRowCount(0)
@@ -429,6 +443,7 @@ class MainWindow(QMainWindow):
                     "Loading shot folders…" if bypass else "Reading shot manifests…")
 
     def _format_changed(self, *_):
+        self._set_publish_source(None)
         if self.worker or self.manifest is None:
             return
         extension = "mp4" if self.bypass_check.isChecked() else self.format_combo.currentData()
@@ -450,7 +465,7 @@ class MainWindow(QMainWindow):
         self.plan = plan
         self.manifest = plan.manifest
         bypass = plan.bypass_manifests
-        self.subtitle.setText("All show shots, keeping their original filenames." if bypass else "Active show renders, together in shot order.")
+        self.subtitle.setText("All shots except ZZZ, keeping their original filenames." if bypass else "Active show renders, together in shot order.")
         self.stat_captions["active"].setText("SHOTS TO GATHER" if bypass else "ACTIVE")
         sequence_count = len({shot.sequence for shot in self.manifest.shots}) if bypass else len(self.manifest.manifests)
         self.stat_values["sequences"].setText(str(sequence_count))
@@ -491,7 +506,7 @@ class MainWindow(QMainWindow):
                                   + (f" · {len(plan.warnings)} manifest warning{'s' if len(plan.warnings) != 1 else ''}" if plan.warnings else ""))
         self.output_label.setText(f"Gather destination: {self.manifest.show_root / 'sequences' / '_output'}  /  timestamped hero{plan.extension.upper()}s folder"
                                   + (" · original filenames" if bypass else ""))
-        self.gather_button.setToolTip("Gather every discovered shot's newest beauty MP4, keeping original filenames. No manifests are read."
+        self.gather_button.setToolTip("Gather every discovered shot's newest beauty MP4, keeping original filenames. ZZZ is always skipped."
                                       if bypass else "Gather all active shots from the latest manifests. Copies newest beauty files by modification time.")
         self._update_controls()
 
@@ -531,6 +546,7 @@ class MainWindow(QMainWindow):
         self.table.sortItems(2 if bypass else 0, Qt.SortOrder.AscendingOrder)
 
     def _gather(self):
+        self._set_publish_source(None)
         if self.worker or not self.plan:
             return
         show_root = self._selected_show_root()
@@ -549,6 +565,7 @@ class MainWindow(QMainWindow):
 
     def _gathered(self, result):
         self._set_plan(result.plan)
+        self._set_publish_source(result)
         for issue in result.issues:
             self._log(f"{issue.shot_name}: {issue.message}")
         self.last_output = result.output_folder if result.output_folder.is_dir() else None
@@ -571,6 +588,81 @@ class MainWindow(QMainWindow):
             self.details_button.setChecked(True)
         if result.copied:
             self._open_output()
+
+    def _set_publish_source(self, result):
+        from . import ftrack_publish
+
+        self._publish_request = None
+        hint = "Gather MP4s first."
+        if result is not None:
+            try:
+                self._publish_request = ftrack_publish.request_for(result)
+            except (ValueError, OSError) as exc:
+                hint = str(exc)
+                if result.copied and result.plan.extension == "mp4" and not result.cancelled:
+                    self._log(hint)
+            else:
+                hint = ""
+        self.publish_button.setToolTip(hint or "Preview publishing this gather to Nightly in ftrack.")
+        self.dailies_button.setToolTip(hint or "Preview a Dailies list using this gather's published Nightly versions.")
+        self._update_controls()
+
+    def _preview_ftrack(self, action):
+        from . import ftrack_publish
+
+        source = self._publish_request
+        if self.worker is not None or not source:
+            return
+
+        label = self.publish_button.text() if action == "publish" else self.dailies_button.text()
+        preview = "preview" if action == "publish" else "preview_dailies"
+
+        def report(response):
+            for line in response.get("details", []):
+                self._log(line)
+            self._log(response["summary"])
+            if response.get("url"):
+                self._log(response["url"])
+            self.status_label.setText(response["summary"].splitlines()[0])
+
+        def finished(response):
+            report(response)
+            if response.get("cancelled") or self._closing:
+                return
+            url = QUrl(response.get("url", ""))
+            if response["ok"] and url.isValid() and url.scheme() == "https" and url.host():
+                if QMessageBox.question(self, label, response["summary"] + "\n\nOpen the review list?") == QMessageBox.StandardButton.Yes:
+                    QDesktopServices.openUrl(url)
+            else:
+                show = QMessageBox.information if response["ok"] else QMessageBox.warning
+                show(self, label, response["summary"])
+
+        def confirm(response):
+            report(response)
+            if response.get("cancelled") or source is not self._publish_request or self._closing:
+                return
+            if not (response["ok"] and response.get("eligible") and response.get("token")):
+                QMessageBox.warning(self, label, response["summary"])
+                return
+            answer = QMessageBox.question(
+                self, label, response["summary"] + "\n\nContinue?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes or source is not self._publish_request:
+                self.status_label.setText("Cancelled before making changes to ftrack.")
+                return
+            request = dict(source, token=response["token"])
+
+            def operation(progress, cancel):
+                return ftrack_publish.run(action, request, progress, cancel)
+
+            self._start(operation, finished, "Publishing Nightly MP4s…" if action == "publish" else "Creating Nightly Review list…")
+
+        def check(progress, cancel):
+            return ftrack_publish.run(preview, source, progress, cancel)
+
+        self._start(check, confirm, "Checking Nightly versions in ftrack…")
 
     def _open_output(self):
         if self.last_output:

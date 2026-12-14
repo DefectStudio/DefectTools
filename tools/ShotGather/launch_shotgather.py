@@ -31,7 +31,7 @@ def main() -> int:
     parser.add_argument("--root", type=Path, help="Defect Dropbox root.")
     parser.add_argument("--show", help="Show folder name under the selected root.")
     parser.add_argument("--format", choices=("mp4", "mov"), default="mp4")
-    parser.add_argument("--bypass-all-shots", action="store_true", help="Ignore manifests and gather every shot folder's newest beauty MP4 without renaming.")
+    parser.add_argument("--bypass-all-shots", action="store_true", help="Skip ZZZ and ignore manifests. Gather each shot's newest beauty MP4 without renaming.")
     parser.add_argument("--write-report", action="store_true", help="Opt in to a JSON gather report (off by default).")
     args = parser.parse_args()
     from shotgather import core

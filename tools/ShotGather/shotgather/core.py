@@ -17,6 +17,12 @@ Cancel = Callable[[], bool]
 Progress = Callable[[int, int, str], None]
 
 
+def excluded_sequence(sequence: str, shot_name: str = "") -> bool:
+    """Shared by discovery, copy, and publish, including old or bypassed gathers."""
+    return (sequence.strip().upper() in EXCLUDED_SEQUENCES or
+            shot_name.partition("_")[0].strip().upper() in EXCLUDED_SEQUENCES)
+
+
 class ManifestError(ValueError):
     pass
 
@@ -75,7 +81,8 @@ class GatherPlan:
 
     @property
     def active_entries(self) -> tuple[GatherEntry, ...]:
-        return tuple(entry for entry in self.entries if entry.shot.active)
+        return tuple(entry for entry in self.entries if entry.shot.active
+                     and not excluded_sequence(entry.shot.sequence, entry.shot.name))
 
     @property
     def ready_count(self) -> int:
@@ -152,7 +159,7 @@ def _load_all_shot_folders(show_root: Path, sequences_root: Path) -> ShowManifes
     discovered: list[tuple[str, int, int, str, Path]] = []
     for sequence_folder in sequences_root.iterdir():
         sequence = sequence_folder.name.upper()
-        if not sequence_folder.is_dir() or not re.fullmatch(r"[A-Z0-9]{3}", sequence):
+        if excluded_sequence(sequence) or not sequence_folder.is_dir() or not re.fullmatch(r"[A-Z0-9]{3}", sequence):
             continue
         for shot_folder in sequence_folder.iterdir():
             if not shot_folder.is_dir():
@@ -187,7 +194,7 @@ def load_show(show_root: str | Path, *, bypass_manifests: bool = False) -> ShowM
         sequence = folder.name.upper()
         if not folder.is_dir() or not re.fullmatch(r"[A-Z0-9]{3}", sequence):
             continue
-        if sequence in EXCLUDED_SEQUENCES:
+        if excluded_sequence(sequence):
             continue
         # Import proposals ending in _updated.json must never become live input.
         canonical = f"{sequence.lower()}_sequence_shots_manifest.json"
