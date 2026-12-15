@@ -6,16 +6,18 @@ param(
     [string]$SourcePlugin = '',
     [string]$OperationDirectory,
     [string]$CacheDirectory = '',
-    [switch]$ValidateSource
+    [switch]$ValidateSource,
+    [ValidateSet('Auto','5.8','5.9')][string]$Hero = 'Auto'
 )
 $ErrorActionPreference = 'Stop'
 # Keep Windows PowerShell's built-in modules available when launched from pwsh.
 $windowsModules = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules'
 $env:PSModulePath = $windowsModules + [IO.Path]::PathSeparator + $env:PSModulePath
 $script:updaterScriptPath = $PSCommandPath
-if (!$SourcePlugin) {
-    $checkoutRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
-    $SourcePlugin = Join-Path $checkoutRoot 'Unreal\DefectToolsDev\Plugins\QuickWidgetTools'
+$checkoutRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
+$heroProjects = [ordered]@{
+    '5.8' = 'Unreal\DefectToolsDev\DefectToolsDev.uproject'
+    '5.9' = 'Unreal\DefectToolsDev59\defecttoolsdev.uproject'
 }
 
 function Full-Path([string]$Path) { [IO.Path]::GetFullPath($Path).TrimEnd('\','/') }
@@ -31,6 +33,46 @@ function Assert-NoLinks([string]$Path, [switch]$Tree) {
         $links = @(Get-ChildItem -LiteralPath $Path -Recurse -Force | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint })
         if ($links.Count) { throw "The plugin contains a junction or symbolic link: $($links[0].FullName)" }
     }
+}
+
+function Resolve-TargetProject([string]$Path) {
+    $selected = $Path.Trim().Trim('"')
+    if ([string]::IsNullOrWhiteSpace($selected)) { throw 'Choose an existing .uproject file.' }
+    if (Test-Path -LiteralPath $selected -PathType Container) {
+        $projects = @(Get-ChildItem -LiteralPath $selected -File -Filter '*.uproject')
+        if ($projects.Count -ne 1) { throw 'Browse to the .uproject file. That folder does not contain exactly one Unreal project.' }
+        $selected = $projects[0].FullName
+    }
+    if ([IO.Path]::GetExtension($selected) -ne '.uproject' -or !(Test-Path -LiteralPath $selected -PathType Leaf)) { throw 'Choose an existing .uproject file.' }
+    return Full-Path $selected
+}
+function Get-EngineSeries([string]$Version) {
+    if ($Version.Trim() -match '^(\d+\.\d+)(?:\.\d+)?$') { return $Matches[1] }
+    return ''
+}
+function Get-ProjectEngine([string]$Path) {
+    Assert-NoLinks $Path
+    $descriptor = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+    if (!$descriptor) { throw "Invalid Unreal project descriptor: $Path" }
+    return Get-EngineSeries $descriptor.EngineAssociation
+}
+function Resolve-Hero([string]$Choice, [string]$Project) {
+    $engine = if ($Project) { Get-ProjectEngine $Project } else { '' }
+    if ($SourcePlugin) {
+        if ($Choice -ne 'Auto') { throw 'Choose either -Hero or -SourcePlugin.' }
+        return [pscustomobject]@{ Version=''; Plugin=(Full-Path $SourcePlugin) }
+    }
+    if ($Choice -eq 'Auto') {
+        if (!$engine) { throw 'Cannot detect the engine version. Choose the matching UE 5.8 or UE 5.9 hero manually.' }
+        $Choice = $engine
+    }
+    if (!$heroProjects.Contains($Choice)) { throw "No QuickWidgetTools hero is available for UE $Choice. Supported versions are 5.8 and 5.9." }
+    if ($engine -and $engine -ne $Choice) { throw "The project uses UE $engine. The UE $Choice hero is incompatible. Choose Auto or a matching hero." }
+    $heroProject = Join-Path $checkoutRoot $heroProjects[$Choice]
+    if (!(Test-Path -LiteralPath $heroProject -PathType Leaf)) { throw "Missing UE $Choice hero project: $heroProject" }
+    if ((Get-ProjectEngine $heroProject) -ne $Choice) { throw "Expected UE $Choice in the hero project: $heroProject" }
+    $plugin = Join-Path (Split-Path -Parent $heroProject) 'Plugins\QuickWidgetTools'
+    return [pscustomobject]@{ Version=$Choice; Plugin=$plugin; TargetVersion=$engine }
 }
 
 # Keep per-user runtime data outside the checkout; no workstation drive is required.
@@ -139,11 +181,14 @@ function Verify-Files([string]$Root, [object[]]$Expected) {
     foreach ($file in $actual) { $map[$file.Path] = $file.SHA256 }
     if ($actual.Count -ne $Expected.Count -or @($Expected | Where-Object { $map[$_.Path] -ne $_.SHA256 }).Count) { throw "Copied files do not match the source: $Root" }
 }
-function Check-Source([string]$Plugin) {
+function Check-Source([string]$Plugin, [string]$HeroVersion) {
     $Plugin = Full-Path $Plugin; Assert-NoLinks $Plugin -Tree
     if (!(Test-Path -LiteralPath (Join-Path $Plugin 'QuickWidgetTools.uplugin') -PathType Leaf)) { throw 'The local QuickWidgetTools source or its descriptor is missing.' }
     $descriptor = Get-Content -LiteralPath (Join-Path $Plugin 'QuickWidgetTools.uplugin') -Raw | ConvertFrom-Json
     if (!$descriptor) { throw 'The source plugin descriptor is invalid.' }
+    if ($HeroVersion -and (Get-EngineSeries $descriptor.EngineVersion) -ne $HeroVersion) {
+        throw "Expected a UE $HeroVersion plugin. QuickWidgetTools.uplugin declares '$($descriptor.EngineVersion)' in $Plugin."
+    }
     if (@(Get-ChildItem -LiteralPath $Plugin -Recurse -Force -Filter .git).Count) { throw 'The canonical source must be ordinary files, without nested .git metadata.' }
     $files = @(Manifest $Plugin)
     foreach ($file in $files) {
@@ -249,11 +294,12 @@ function Install-Plugin {
         $ownsMutex = $mutex.WaitOne(0)
         if (!$ownsMutex) { throw 'Another QuickWidgetTools update is running. Let it finish first.' }
         Write-Log 'Checking local source and selected project...'
-        $source = Check-Source $SourcePlugin
-        $project = Full-Path $ProjectFile
-        if ([IO.Path]::GetExtension($project) -ne '.uproject' -or !(Test-Path -LiteralPath $project -PathType Leaf)) { throw 'Choose an existing .uproject file.' }
-        Assert-NoLinks $project
-        Get-Content -LiteralPath $project -Raw | ConvertFrom-Json | Out-Null
+        $project = Resolve-TargetProject $ProjectFile
+        $selection = Resolve-Hero $Hero $project
+        Write-Log ('Target: ' + $project)
+        if ($selection.Version) { Write-Log ('Hero: UE ' + $selection.Version + ' (' + $Hero + ')') }
+        Write-Log ('Source: ' + $selection.Plugin)
+        $source = Check-Source $selection.Plugin $selection.Version
         $projectDir = Split-Path -Parent $project
         $repo = Full-Path (G $projectDir @('rev-parse','--show-toplevel') -Quiet).Out.Trim()
         if ($repo -eq $source.Repo) { throw 'The development/source repository cannot be an installation target.' }
@@ -278,8 +324,7 @@ function Install-Plugin {
         if (!(G $repo @('config','--get','filter.lfs.process') -AllowFailure -Quiet).Out.Trim()) { throw 'Git LFS is not initialized. Run git lfs install in the project Git console, then retry.' }
         $running = @(Get-CimInstance Win32_Process -Filter "Name LIKE 'UnrealEditor%'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($project, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
         if ($running.Count) { throw 'Close Unreal for the selected project before installing.' }
-        Write-Log ('Target: ' + $project)
-        Write-Log ('Source: ' + $source.Plugin + ' (' + $source.Tracked.Count + ' tracked files)')
+        Write-Log ('Verified ' + $source.Tracked.Count + ' source files for Git.')
         $keySha = [Security.Cryptography.SHA256]::Create()
         try { $repoKey = ([BitConverter]::ToString($keySha.ComputeHash([Text.Encoding]::UTF8.GetBytes($repo.ToLowerInvariant())))).Replace('-','').Substring(0,20) } finally { $keySha.Dispose() }
         $receiptPath = Join-Path $cacheRoot ('pending-' + $repoKey + '.json')
@@ -335,6 +380,9 @@ function Install-Plugin {
             Assert-OrdinaryPlugin $repo $prefix $dest
             Write-Log 'Project fast-forwarded to its upstream.'
         }
+        # A fast-forward can change EngineAssociation. Never switch heroes mid-install.
+        $current = Resolve-Hero $Hero $project
+        if ($current.Plugin -ne $source.Plugin) { throw 'The project engine changed during synchronization. Check the target version and retry INSTALL.' }
         Copy-Folder $source.Plugin (Join-Path $script:operationRoot 'source-snapshot')
         Verify-Files (Join-Path $script:operationRoot 'source-snapshot') $source.Files
         Verify-Files $source.Plugin $source.Files
@@ -423,8 +471,12 @@ function Install-Plugin {
 $script:gitExe = (Get-Command git.exe -ErrorAction Stop).Source
 if ($ValidateSource) {
     $script:logPath = $null
-    $source = Check-Source $SourcePlugin
-    [pscustomobject]@{Status='Source verified';Source=$source.Plugin;Files=$source.Files.Count;TrackedFiles=$source.Tracked.Count;Digest=$source.Digest} | ConvertTo-Json
+    if ($ProjectFile) { $ProjectFile = Resolve-TargetProject $ProjectFile }
+    # Preserve the original target-free -ValidateSource check for automation.
+    if (!$ProjectFile -and !$SourcePlugin -and $Hero -eq 'Auto') { $Hero = '5.8' }
+    $selection = Resolve-Hero $Hero $ProjectFile
+    $source = Check-Source $selection.Plugin $selection.Version
+    [pscustomobject]@{Status='Source verified';Hero=$selection.Version;Source=$source.Plugin;Files=$source.Files.Count;TrackedFiles=$source.Tracked.Count;Digest=$source.Digest} | ConvertTo-Json
     exit 0
 }
 if ($Worker) {
@@ -444,8 +496,8 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
 $form = New-Object Windows.Forms.Form
-$form.Text = 'Update Quick Widget Tools'; $form.ClientSize = New-Object Drawing.Size(820,555)
-$form.MinimumSize = New-Object Drawing.Size(680,480); $form.StartPosition = 'CenterScreen'
+$form.Text = 'Update Quick Widget Tools'; $form.ClientSize = New-Object Drawing.Size(820,605)
+$form.MinimumSize = New-Object Drawing.Size(680,530); $form.StartPosition = 'CenterScreen'
 $form.BackColor = [Drawing.Color]::FromArgb(29,34,43); $form.ForeColor = [Drawing.Color]::FromArgb(235,239,245)
 $form.Font = New-Object Drawing.Font('Segoe UI',10)
 $title = New-Object Windows.Forms.Label
@@ -458,25 +510,79 @@ $browse.Text = 'Browse...'; $browse.Location = New-Object Drawing.Point(26,110);
 $address = New-Object Windows.Forms.TextBox
 $address.Location = New-Object Drawing.Point(145,113); $address.Size = New-Object Drawing.Size(647,30); $address.Anchor = 'Top,Left,Right'
 $address.BackColor = [Drawing.Color]::FromArgb(42,49,61); $address.ForeColor = $form.ForeColor; $address.BorderStyle = 'FixedSingle'; $form.Controls.Add($address)
+$heroLabel = New-Object Windows.Forms.Label
+$heroLabel.Text = 'Hero source'; $heroLabel.Location = New-Object Drawing.Point(26,163); $heroLabel.AutoSize = $true; $form.Controls.Add($heroLabel)
+$heroPicker = New-Object Windows.Forms.ComboBox
+$heroPicker.DropDownStyle = 'DropDownList'; $heroPicker.FlatStyle = 'Flat'
+$heroPicker.Location = New-Object Drawing.Point(145,159); $heroPicker.Width = 278
+$heroPicker.BackColor = $address.BackColor; $heroPicker.ForeColor = $form.ForeColor
+$heroChoices = @('Auto') + @($heroProjects.Keys)
+if ($SourcePlugin) {
+    if ($Hero -ne 'Auto') { throw 'Choose either -Hero or -SourcePlugin.' }
+    [void]$heroPicker.Items.Add('Custom source (-SourcePlugin)')
+    $heroPicker.SelectedIndex = 0; $heroPicker.Enabled = $false
+} else {
+    [void]$heroPicker.Items.Add('Auto - match project')
+    foreach ($version in $heroProjects.Keys) {
+        $folder = Split-Path -Leaf (Split-Path -Parent $heroProjects[$version])
+        [void]$heroPicker.Items.Add("UE $version - $folder")
+    }
+    $heroPicker.SelectedIndex = if ($Hero -eq 'Auto') { 0 } else { [array]::IndexOf($heroChoices, $Hero) }
+}
+$form.Controls.Add($heroPicker)
+$resolvedHero = New-Object Windows.Forms.Label
+$resolvedHero.Location = New-Object Drawing.Point(438,159); $resolvedHero.Size = New-Object Drawing.Size(354,30)
+$resolvedHero.Anchor = 'Top,Left,Right'; $resolvedHero.TextAlign = 'MiddleLeft'; $resolvedHero.AutoEllipsis = $true
+$form.Controls.Add($resolvedHero)
 $hint = New-Object Windows.Forms.Label
-$hint.Text = 'Close Unreal. INSTALL replaces the plugin, backs up the old copy, and pushes the update.'
-$hint.Location = New-Object Drawing.Point(26,157); $hint.Size = New-Object Drawing.Size(768,38); $hint.Anchor = 'Top,Left,Right'; $hint.ForeColor = [Drawing.Color]::FromArgb(168,181,199); $form.Controls.Add($hint)
+$hint.Text = 'Close the target project. INSTALL backs up the plugin, replaces it, then commits and pushes the update.'
+$hint.Location = New-Object Drawing.Point(26,205); $hint.Size = New-Object Drawing.Size(768,44); $hint.Anchor = 'Top,Left,Right'; $hint.ForeColor = [Drawing.Color]::FromArgb(168,181,199); $form.Controls.Add($hint)
 $install = New-Object Windows.Forms.Button
-$install.Text = 'INSTALL'; $install.Location = New-Object Drawing.Point(26,205); $install.Size = New-Object Drawing.Size(140,42); $install.FlatStyle = 'Flat'
+$install.Text = 'INSTALL'; $install.Location = New-Object Drawing.Point(26,255); $install.Size = New-Object Drawing.Size(140,42); $install.FlatStyle = 'Flat'
 $install.BackColor = [Drawing.Color]::FromArgb(58,115,207); $install.ForeColor = [Drawing.Color]::White; $install.Font = New-Object Drawing.Font('Segoe UI',11,[Drawing.FontStyle]::Bold); $form.Controls.Add($install)
 $status = New-Object Windows.Forms.Label
-$status.Text = 'Ready'; $status.TextAlign = 'MiddleCenter'; $status.Location = New-Object Drawing.Point(183,205); $status.Size = New-Object Drawing.Size(170,42)
+$status.Text = 'Ready'; $status.TextAlign = 'MiddleCenter'; $status.Location = New-Object Drawing.Point(183,255); $status.Size = New-Object Drawing.Size(170,42)
 $status.BackColor = [Drawing.Color]::FromArgb(57,67,83); $status.Font = New-Object Drawing.Font('Segoe UI',11,[Drawing.FontStyle]::Bold); $form.Controls.Add($status)
 $log = New-Object Windows.Forms.TextBox
-$log.Location = New-Object Drawing.Point(26,265); $log.Size = New-Object Drawing.Size(768,264); $log.Anchor = 'Top,Bottom,Left,Right'
+$log.Location = New-Object Drawing.Point(26,315); $log.Size = New-Object Drawing.Size(768,264); $log.Anchor = 'Top,Bottom,Left,Right'
 $log.Multiline = $true; $log.ReadOnly = $true; $log.ScrollBars = 'Vertical'; $log.WordWrap = $true
 $log.BackColor = [Drawing.Color]::FromArgb(16,20,27); $log.ForeColor = [Drawing.Color]::FromArgb(200,216,229)
-$log.Font = New-Object Drawing.Font('Consolas',9); $log.Text = "Source: $SourcePlugin`r`nBackups and logs: $cacheRoot`r`nChoose a .uproject, then click INSTALL."
+$log.Font = New-Object Drawing.Font('Consolas',9)
 $form.Controls.Add($log)
 $remembered = Join-Path $cacheRoot 'last-project.txt'
-if (Test-Path -LiteralPath $remembered) { $address.Text = [IO.File]::ReadAllText($remembered).Trim() }
+if ($ProjectFile) { $address.Text = $ProjectFile }
+elseif (Test-Path -LiteralPath $remembered) { $address.Text = [IO.File]::ReadAllText($remembered).Trim() }
 $script:workerProcess = $null; $script:uiOperation = $null; $script:lastLogLength = -1
 $timer = New-Object Windows.Forms.Timer; $timer.Interval = 250
+function Update-HeroPreview {
+    if ($script:workerProcess) { return }
+    $status.Text = 'Ready'; $status.BackColor = [Drawing.Color]::FromArgb(57,67,83)
+    $resolvedHero.ForeColor = $hint.ForeColor
+    $choice = $heroChoices[$heroPicker.SelectedIndex]
+    $resolvedHero.Text = 'Choose a target project'
+    $log.Text = "Choose a .uproject, then click INSTALL.`r`nBackups and logs: $cacheRoot"
+    try {
+        $target = ''
+        if ($address.Text.Trim().Trim('"')) { $target = Resolve-TargetProject $address.Text }
+        if (!$target -and !$SourcePlugin -and $choice -eq 'Auto') { return }
+        $selection = Resolve-Hero $choice $target
+        if ($selection.Version -and $target -and !$selection.TargetVersion) {
+            $resolvedHero.Text = 'Verify the custom engine matches UE ' + $selection.Version
+            $resolvedHero.ForeColor = [Drawing.Color]::FromArgb(255,193,110)
+        } elseif ($selection.Version) {
+            $resolvedHero.Text = 'Hero: UE ' + $selection.Version
+            $resolvedHero.ForeColor = [Drawing.Color]::FromArgb(129,208,180)
+        } else { $resolvedHero.Text = 'Custom source' }
+        $log.Text = "Source: $($selection.Plugin)`r`nBackups and logs: $cacheRoot"
+    } catch {
+        $resolvedHero.Text = 'Check project and hero'
+        $resolvedHero.ForeColor = [Drawing.Color]::FromArgb(255,193,110)
+        $log.Text = $_.Exception.Message
+    }
+}
+$address.Add_TextChanged({ Update-HeroPreview })
+$heroPicker.Add_SelectedIndexChanged({ Update-HeroPreview })
+Update-HeroPreview
 $browse.Add_Click({
     $dialog = $null
     try {
@@ -495,29 +601,29 @@ $browse.Add_Click({
 })
 $install.Add_Click({
     try {
-        $selected = $address.Text.Trim().Trim('"')
-        if ([string]::IsNullOrWhiteSpace($selected)) { throw 'Choose an existing .uproject file.' }
-        if (Test-Path -LiteralPath $selected -PathType Container) {
-            $projects = @(Get-ChildItem -LiteralPath $selected -File -Filter '*.uproject')
-            if ($projects.Count -ne 1) { throw 'Browse to the .uproject file; that folder does not contain exactly one Unreal project.' }
-            $selected = $projects[0].FullName
-        }
-        if ([IO.Path]::GetExtension($selected) -ne '.uproject' -or !(Test-Path -LiteralPath $selected -PathType Leaf)) { throw 'Choose an existing .uproject file.' }
-        $selected = Full-Path $selected; $address.Text = $selected
+        $selected = Resolve-TargetProject $address.Text
+        $choice = $heroChoices[$heroPicker.SelectedIndex]
+        $selection = Resolve-Hero $choice $selected
+        $address.Text = $selected
         [IO.File]::WriteAllText($remembered, $selected)
         $id = [DateTime]::Now.ToString('yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8)
         $script:uiOperation = Join-Path $cacheRoot $id
         New-Item -ItemType Directory -Path $script:uiOperation | Out-Null
         $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        $args = @('-NoProfile','-ExecutionPolicy','Bypass','-File',$script:updaterScriptPath,'-Worker','-ProjectFile',$selected,'-SourcePlugin',$SourcePlugin,'-CacheDirectory',$cacheRoot,'-OperationDirectory',$script:uiOperation)
+        $args = @('-NoProfile','-ExecutionPolicy','Bypass','-File',$script:updaterScriptPath,'-Worker','-ProjectFile',$selected,'-CacheDirectory',$cacheRoot,'-OperationDirectory',$script:uiOperation)
+        if ($SourcePlugin) { $args += @('-SourcePlugin',$SourcePlugin) }
+        else { $args += @('-Hero',$choice) }
         $si = New-Object Diagnostics.ProcessStartInfo
         $si.FileName = $powershell; $si.Arguments = [QwtNative]::Arguments([string[]]$args); $si.UseShellExecute = $false; $si.CreateNoWindow = $true; $si.WindowStyle = 'Hidden'
         $script:workerProcess = [Diagnostics.Process]::Start($si)
-        $install.Enabled = $false; $browse.Enabled = $false; $address.Enabled = $false
+        $install.Enabled = $false; $browse.Enabled = $false; $address.Enabled = $false; $heroPicker.Enabled = $false
         $status.Text = 'Installing...'; $status.BackColor = [Drawing.Color]::FromArgb(164,114,31)
-        $log.Text = "Starting update...`r`nLog: $script:uiOperation\operation.log"
+        $log.Text = "Starting update from $($selection.Plugin)`r`nLog: $script:uiOperation\operation.log"
         $script:lastLogLength = -1; $timer.Start()
-    } catch { $status.Text = 'Error'; $status.BackColor = [Drawing.Color]::FromArgb(163,55,59); $log.AppendText("`r`n" + $_.Exception.Message) }
+    } catch {
+        $status.Text = 'Error'; $status.BackColor = [Drawing.Color]::FromArgb(163,55,59)
+        if (!$log.Text.EndsWith($_.Exception.Message)) { $log.AppendText("`r`n" + $_.Exception.Message) }
+    }
 })
 $timer.Add_Tick({
     $logFile = Join-Path $script:uiOperation 'operation.log'
@@ -529,6 +635,7 @@ $timer.Add_Tick({
     }
     if ($script:workerProcess -and $script:workerProcess.HasExited) {
         $timer.Stop(); $install.Enabled = $true; $browse.Enabled = $true; $address.Enabled = $true
+        $heroPicker.Enabled = !$SourcePlugin
         $resultFile = Join-Path $script:uiOperation 'result.json'
         try {
             if (!(Test-Path -LiteralPath $resultFile)) { throw "Updater stopped before reporting a result. Inspect $script:uiOperation." }

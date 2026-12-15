@@ -1,10 +1,34 @@
 # Update Quick Widget Tools
 
-Double-click `UpdateQuickWidgetTools.bat`, choose a project's `.uproject` with **Browse**, then click **INSTALL**. You can also paste a project folder or `.uproject` path into the address box. Close that project's Unreal editor first.
+1. Close Unreal for the target project. Double-click `tools/UpdateQuickWidgetTools.bat`.
+2. Use **Browse** to select the target `.uproject`, or paste a file path or a folder containing one project.
+3. Check **Hero source** and the source folder shown in the window. **Auto** reads the target's `EngineAssociation` and selects the matching package.
+4. Click **INSTALL** when ready to back up, replace, commit and push the plugin.
+
+| Hero source | Project in this checkout | Plugin folder |
+| --- | --- | --- |
+| UE 5.8 | `Unreal/DefectToolsDev/DefectToolsDev.uproject` | `Unreal/DefectToolsDev/Plugins/QuickWidgetTools` |
+| UE 5.9 | `Unreal/DefectToolsDev59/defecttoolsdev.uproject` | `Unreal/DefectToolsDev59/Plugins/QuickWidgetTools` |
+
+You can select either hero manually. A known version mismatch stops the update. For a custom engine ID or missing association, verify binary compatibility first and select the matching hero manually. The updater compares major and minor versions, including the hero project and plugin descriptors. It cannot verify the target installation's exact Build ID. If a fast-forward changes the detected engine, check the new version and retry.
 
 The updater, launcher, and developer checks live in `src/portable_pipe_tools/unreal_plugin_updater`. The existing `tools/UpdateQuickWidgetTools.bat` is a shortcut to this folder; either launcher works from any working directory. Keep the full DefectTools checkout together. The checkout can be on any drive and its path may contain spaces.
 
-The source is that checkout's local `Unreal/DefectToolsDev/Plugins/QuickWidgetTools` folder, including its packaged binaries. Its path is found relative to the updater, with no per-user configuration. Update/download the source checkout first when you want a newer version; the tool does not fetch or build the development plugin. Installing the Python package alone does not include the Unreal plugin package.
+Both heroes are local to this checkout and include their packaged binaries. Sync the DefectTools checkout and download Git LFS files before installing a newer version. The updater uses the chosen folder as it exists on disk. It does not fetch or compile a hero.
+
+## Launcher options
+
+Use `-Hero Auto`, `-Hero 5.8`, or `-Hero 5.9` to preselect the dropdown. The window still waits for **INSTALL**. For a read-only source check, use `-ValidateSource` with a hero or a target. With neither argument, the original target-free check verifies UE 5.8.
+
+```bat
+tools\UpdateQuickWidgetTools.bat -Hero 5.9
+tools\UpdateQuickWidgetTools.bat -ValidateSource -ProjectFile "D:\UnrealProjects\mousenite\mousenite.uproject"
+tools\UpdateQuickWidgetTools.bat -ValidateSource -Hero 5.8
+```
+
+The existing `-SourcePlugin` override fixes the source to a custom folder and disables the picker. Use it separately from manual hero selection.
+
+## Installation and recovery
 
 The selected project can be on any drive. Its destination is the ordinary `Plugins/QuickWidgetTools` folder beside the selected `.uproject`, as in ChristmasFuneral, Spectrum, and IronWidow. The tool backs up the previous plugin, replaces it with the local source, and commits only the plugin update and any required plugin-specific Git attributes. It uploads Git LFS files and pushes to the selected project's current branch/upstream. **Green Done means the copied files and remote commit were verified.** An already-current installation verifies the remote without making another commit.
 

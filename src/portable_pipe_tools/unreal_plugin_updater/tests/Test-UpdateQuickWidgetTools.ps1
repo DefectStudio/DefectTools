@@ -57,11 +57,12 @@ function Run-Native([string]$File, [string[]]$Arguments, [string]$Directory, [sw
     $result
 }
 
-function Validate-Launcher([string]$Launcher, [string]$CacheDirectory, [string]$Directory) {
+function Validate-Launcher([string]$Launcher, [string]$CacheDirectory, [string]$Directory, [string]$Hero = '') {
     # cmd.exe needs its outer command quotes preserved rather than C-runtime escaping.
     $start = New-Object Diagnostics.ProcessStartInfo
     $start.FileName = $env:ComSpec
-    $start.Arguments = '/d /s /c ""' + $Launcher + '" -ValidateSource -CacheDirectory "' + $CacheDirectory + '""'
+    $heroArgument = if ($Hero) { ' -Hero ' + $Hero } else { '' }
+    $start.Arguments = '/d /s /c ""' + $Launcher + '" -ValidateSource' + $heroArgument + ' -CacheDirectory "' + $CacheDirectory + '""'
     $start.WorkingDirectory = $Directory
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
@@ -113,8 +114,8 @@ function Init-Git([string]$Repository, [switch]$Bare) {
     }
 }
 
-function Write-Plugin([string]$Plugin, [int]$Version) {
-    Write-Text (Join-Path $Plugin 'QuickWidgetTools.uplugin') ('{"FileVersion":3,"Version":' + $Version + ',"VersionName":"fixture-' + $Version + '","FriendlyName":"Quick Widget Tools Fixture","EngineVersion":"5.8.0","CanContainContent":true,"Modules":[{"Name":"QuickWidgetTools","Type":"Editor","LoadingPhase":"Default"}]}')
+function Write-Plugin([string]$Plugin, [int]$Version, [string]$Engine = '5.8') {
+    Write-Text (Join-Path $Plugin 'QuickWidgetTools.uplugin') ('{"FileVersion":3,"Version":' + $Version + ',"VersionName":"fixture-' + $Version + '","FriendlyName":"Quick Widget Tools Fixture","EngineVersion":"' + $Engine + '.0","CanContainContent":true,"Modules":[{"Name":"QuickWidgetTools","Type":"Editor","LoadingPhase":"Default"}]}')
     Write-Text (Join-Path $Plugin 'Resources\fixture.txt') "canonical-fixture-version-$Version`n"
     Write-Text (Join-Path $Plugin '.gitattributes') @'
 # Fixture mirrors the canonical package's plugin-owned binary and text rules.
@@ -139,7 +140,7 @@ function Write-Plugin([string]$Plugin, [int]$Version) {
     [IO.File]::WriteAllBytes((Join-Path $Plugin 'Binaries\Win64\UnrealEditor-QuickWidgetTools.dll'), [byte[]]@(77, 90, $Version, 0, 1, 2, 3, 4))
 }
 
-function New-Fixture([string]$Name, [switch]$Submodule, [switch]$NoRootAttributes) {
+function New-Fixture([string]$Name, [switch]$Submodule, [switch]$NoRootAttributes, [string]$Engine = '5.8') {
     $case = Join-Path $runRoot $Name
     $sourceRepository = Join-Path $case 'Source Repository'
     $source = Join-Path $sourceRepository 'Plugins\QuickWidgetTools'
@@ -154,7 +155,7 @@ function New-Fixture([string]$Name, [switch]$Submodule, [switch]$NoRootAttribute
     [void](Git $sourceRepository @('commit', '-m', 'Create canonical source fixture'))
     Init-Git $origin -Bare
     Init-Git $repository
-    Write-Text $project '{"FileVersion":3,"EngineAssociation":"5.8","Category":"","Description":"Updater test fixture"}'
+    Write-Text $project ('{"FileVersion":3,"EngineAssociation":"' + $Engine + '","Category":"","Description":"Updater test fixture"}')
     Write-Text (Join-Path $repository 'README.txt') "original unrelated project file`n"
     if (-not $NoRootAttributes) { Write-Text (Join-Path $repository '.gitattributes') "*.uasset filter=lfs diff=lfs merge=lfs -text`n*.dll filter=lfs diff=lfs merge=lfs -text`n" }
     $oldPlugin = Join-Path $projectDirectory 'Plugins\QuickWidgetTools'
@@ -179,12 +180,19 @@ function New-Fixture([string]$Name, [switch]$Submodule, [switch]$NoRootAttribute
     [pscustomobject]@{ Name = $Name; CaseRoot = $case; SourceRepository = $sourceRepository; Source = $source; Repository = $repository; Origin = $origin; Project = $project; Plugin = $oldPlugin; Prefix = $pluginPrefix; ChildRepository = $childRepository }
 }
 
-function Invoke-Worker($Fixture, [string]$Label = 'install', [string]$Source = $null) {
-    if (-not $Source) { $Source = $Fixture.Source }
+function Invoke-Worker($Fixture, [string]$Label = 'install', [string]$Source = $Fixture.Source, $Checkout, [string]$Hero = '') {
+    $scriptPath = $Updater
+    $sourceArguments = @('-SourcePlugin', $Source)
+    if ($Checkout) {
+        $scriptPath = $Checkout.Updater
+        $sourceArguments = @()
+        if ($Hero) { $sourceArguments = @('-Hero', $Hero) }
+    }
     $cache = Join-Path $Fixture.CaseRoot 'updater-cache'
     $operation = Join-Path $cache ('operation-' + $Label)
     New-Item -ItemType Directory -Path $operation -Force | Out-Null
-    $run = Run-Native $windowsPowerShell @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $Updater, '-Worker', '-ProjectFile', $Fixture.Project, '-SourcePlugin', $Source, '-CacheDirectory', $cache, '-OperationDirectory', $operation) $runRoot -AllowFailure
+    $arguments = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $scriptPath, '-Worker', '-ProjectFile', $Fixture.Project, '-CacheDirectory', $cache, '-OperationDirectory', $operation)
+    $run = Run-Native $windowsPowerShell ($arguments + $sourceArguments) $runRoot -AllowFailure
     Write-Text (Join-Path $operation 'worker-console.txt') $run.Output
     $jsonPath = Join-Path $operation 'result.json'
     $json = $null
@@ -206,7 +214,12 @@ function Assert-Refused($Run, $Fixture, [string]$HeadBefore) {
     Assert ($remoteHead -eq (Git $Fixture.Repository @('rev-parse', 'origin/main')).Output.Trim()) 'Refusal changed remote unexpectedly'
 }
 
-function Assert-Synced($Fixture) {
+function Assert-OriginalPlugin($Fixture) {
+    Assert (Test-Path -LiteralPath (Join-Path $Fixture.Plugin 'obsolete.txt')) 'Hero refusal removed an original file'
+    Assert ([string]::IsNullOrWhiteSpace((Git $Fixture.Repository @('status', '--porcelain')).Output)) 'Hero refusal left local changes'
+}
+
+function Assert-Synced($Fixture, [string]$ExpectedSource = $Fixture.Source) {
     $head = (Git $Fixture.Repository @('rev-parse', 'HEAD')).Output.Trim()
     $remote = (Git $Fixture.Origin @('rev-parse', 'refs/heads/main')).Output.Trim()
     Assert ($head -eq $remote) 'Local and remote main do not match'
@@ -214,8 +227,8 @@ function Assert-Synced($Fixture) {
     Assert ((Git $Fixture.Repository @('ls-files', '--stage', '--', $Fixture.Prefix)).Output -notmatch '(?m)^160000 ') 'Plugin remains a gitlink'
     Assert ((Git $Fixture.Plugin @('rev-parse', '--show-toplevel')).Output.Trim().Replace('/', '\') -eq $Fixture.Repository) 'Plugin remains a nested repository'
     Assert (-not (Test-Path -LiteralPath (Join-Path $Fixture.Plugin 'obsolete.txt'))) 'Old plugin file survived replacement'
-    foreach ($file in Get-ChildItem -LiteralPath $Fixture.Source -File -Recurse -Force) {
-        $relative = $file.FullName.Substring($Fixture.Source.Length + 1)
+    foreach ($file in Get-ChildItem -LiteralPath $ExpectedSource -File -Recurse -Force) {
+        $relative = $file.FullName.Substring($ExpectedSource.Length + 1)
         $target = Join-Path $Fixture.Plugin $relative
         Assert (Test-Path -LiteralPath $target -PathType Leaf) "Source file missing from target: $relative"
         Assert ((Get-FileHash -LiteralPath $file.FullName).Hash -eq (Get-FileHash -LiteralPath $target).Hash) "Source/target mismatch: $relative"
@@ -238,13 +251,18 @@ function Test-Case([string]$Name, [scriptblock]$Body) {
     $results | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $runRoot 'test-results.json') -Encoding UTF8
 }
 
-Test-Case 'relocated-checkout-default-source' {
-    $f = New-Fixture 'relocated'
-    $checkout = Join-Path $f.CaseRoot 'Tools Checkout'
+function New-HeroCheckout($Fixture) {
+    $checkout = Join-Path $Fixture.CaseRoot 'Tools Checkout'
     Init-Git $checkout
-    $canonical = Join-Path $checkout 'Unreal\DefectToolsDev\Plugins\QuickWidgetTools'
-    New-Item -ItemType Directory -Path (Split-Path -Parent $canonical) -Force | Out-Null
-    Copy-Item -LiteralPath $f.Source -Destination $canonical -Recurse
+    $plugins = @{
+        '5.8' = Join-Path $checkout 'Unreal\DefectToolsDev\Plugins\QuickWidgetTools'
+        '5.9' = Join-Path $checkout 'Unreal\DefectToolsDev59\Plugins\QuickWidgetTools'
+    }
+    Write-Text (Join-Path $checkout 'Unreal\DefectToolsDev\DefectToolsDev.uproject') '{"FileVersion":3,"EngineAssociation":"5.8"}'
+    Write-Text (Join-Path $checkout 'Unreal\DefectToolsDev59\defecttoolsdev.uproject') '{"FileVersion":3,"EngineAssociation":"5.9"}'
+    # Give each package different source, DLL and asset bytes to catch mixed installations.
+    Write-Plugin $plugins['5.8'] 2 '5.8'
+    Write-Plugin $plugins['5.9'] 3 '5.9'
     $relocatedUpdater = Join-Path $checkout 'src\portable_pipe_tools\unreal_plugin_updater\UpdateQuickWidgetTools.ps1'
     New-Item -ItemType Directory -Path (Split-Path -Parent $relocatedUpdater) -Force | Out-Null
     Copy-Item -LiteralPath $Updater -Destination $relocatedUpdater
@@ -257,8 +275,15 @@ Test-Case 'relocated-checkout-default-source' {
     Copy-Item -LiteralPath (Join-Path $checkoutRoot 'tools\UpdateQuickWidgetTools.bat') -Destination $compatibilityLauncher
     [void](Git $checkout @('add', '--all'))
     [void](Git $checkout @('commit', '-m', 'Create relocated checkout fixture'))
+    [pscustomobject]@{ Updater = $relocatedUpdater; Launcher = $canonicalLauncher; PublicLauncher = $compatibilityLauncher; Plugins = $plugins }
+}
+
+Test-Case 'relocated-checkout-default-source' {
+    $f = New-Fixture 'relocated'
+    $checkout = New-HeroCheckout $f
+    $canonical = $checkout.Plugins['5.8']
     $cache = Join-Path $f.CaseRoot 'relocated updater cache'
-    $run = Run-Native $windowsPowerShell @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $relocatedUpdater, '-CacheDirectory', $cache, '-ValidateSource') $runRoot -AllowFailure
+    $run = Run-Native $windowsPowerShell @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $checkout.Updater, '-CacheDirectory', $cache, '-ValidateSource') $runRoot -AllowFailure
     Assert ($run.ExitCode -eq 0) ('Relocated updater failed to discover its default plugin: ' + $run.Output)
     $result = $run.Output | ConvertFrom-Json
     Assert ($result.Status -eq 'Source verified') 'Relocated updater did not verify its source'
@@ -267,7 +292,7 @@ Test-Case 'relocated-checkout-default-source' {
     $otherDirectory = Join-Path $f.CaseRoot 'Other CWD'
     New-Item -ItemType Directory -Path $otherDirectory -Force | Out-Null
     $number = 0
-    foreach ($launcher in @($canonicalLauncher, $compatibilityLauncher)) {
+    foreach ($launcher in @($checkout.Launcher, $checkout.PublicLauncher)) {
         $number++
         $launcherCache = Join-Path $f.CaseRoot ('launcher cache ' + $number)
         $run = Validate-Launcher $launcher $launcherCache $otherDirectory
@@ -276,6 +301,51 @@ Test-Case 'relocated-checkout-default-source' {
         Assert ($result.Status -eq 'Source verified' -and $result.Source -eq $canonical) ('Launcher did not forward ValidateSource and discover its own checkout: ' + $launcher)
         Assert (Test-Path -LiteralPath $launcherCache -PathType Container) ('Launcher did not forward CacheDirectory: ' + $launcher)
     }
+    foreach ($engine in @('5.8', '5.9')) {
+        $run = Validate-Launcher $checkout.PublicLauncher $cache $otherDirectory -Hero $engine
+        Assert ($run.ExitCode -eq 0) ("Public launcher failed for UE $engine. " + $run.Output)
+        $result = $run.Output | ConvertFrom-Json
+        Assert ($result.Source -eq $checkout.Plugins[$engine]) "Public launcher selected the wrong UE $engine hero"
+    }
+}
+
+foreach ($engine in @('5.8', '5.9')) {
+    Test-Case "hero-routing-$engine" {
+        $f = New-Fixture "hero-routing-$engine" -Engine "$engine.1"
+        $checkout = New-HeroCheckout $f
+        $head = (Git $f.Repository @('rev-parse', 'HEAD')).Output.Trim()
+        $wrong = if ($engine -eq '5.9') { '5.8' } else { '5.9' }
+        $refused = Invoke-Worker $f 'mismatch' -Checkout $checkout -Hero $wrong
+        Assert-Refused $refused $f $head
+        Assert ($refused.Result.Status -eq 'Error') 'Mismatched hero did not return a worker error'
+        Assert (-not (Test-Path -LiteralPath (Join-Path $refused.Directory 'before-install'))) 'Mismatched hero reached the install phase'
+        Assert-OriginalPlugin $f
+
+        Assert-Success (Invoke-Worker $f 'auto' -Checkout $checkout)
+        Assert-Synced $f $checkout.Plugins[$engine]
+        $installed = (Git $f.Repository @('rev-parse', 'HEAD')).Output.Trim()
+        Assert-Success (Invoke-Worker $f 'explicit' -Checkout $checkout -Hero $engine)
+        Assert ((Git $f.Repository @('rev-parse', 'HEAD')).Output.Trim() -eq $installed) 'Auto and explicit heroes produced different commits'
+    }
+}
+
+Test-Case 'hero-custom-engine' {
+    $f = New-Fixture 'hero-custom-engine' -Engine '{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE}'
+    $checkout = New-HeroCheckout $f
+    $head = (Git $f.Repository @('rev-parse', 'HEAD')).Output.Trim()
+    Assert-Refused (Invoke-Worker $f 'ambiguous' -Checkout $checkout -Hero Auto) $f $head
+    Assert-Success (Invoke-Worker $f 'explicit' -Checkout $checkout -Hero '5.9')
+    Assert-Synced $f $checkout.Plugins['5.9']
+}
+
+Test-Case 'hero-mislabeled-package-refusal' {
+    $f = New-Fixture 'hero-mislabeled-package-refusal' -Engine '5.9'
+    $checkout = New-HeroCheckout $f
+    $head = (Git $f.Repository @('rev-parse', 'HEAD')).Output.Trim()
+    $descriptor = Join-Path $checkout.Plugins['5.9'] 'QuickWidgetTools.uplugin'
+    Copy-Item -LiteralPath (Join-Path $checkout.Plugins['5.8'] 'QuickWidgetTools.uplugin') -Destination $descriptor -Force
+    Assert-Refused (Invoke-Worker $f 'wrong-package' -Checkout $checkout) $f $head
+    Assert-OriginalPlugin $f
 }
 
 Test-Case 'operation-directory-escape-refusal' {
@@ -337,18 +407,33 @@ Test-Case 'self-target-refusal' {
     Assert-Refused (Invoke-Worker $f 'self' $f.Plugin) $f $head
 }
 
-Test-Case 'incoming-fast-forward' {
-    $f = New-Fixture 'incoming-fast-forward'
-    $other = Join-Path $f.CaseRoot 'Other Checkout'
-    [void](Run-Native $git @('clone', $f.Origin, $other) $runRoot)
+function Push-IncomingFile($Fixture, [string]$FileName, [string]$Contents) {
+    $other = Join-Path $Fixture.CaseRoot 'Other Checkout'
+    [void](Run-Native $git @('clone', $Fixture.Origin, $other) $runRoot)
     [void](Git $other @('config', 'user.name', 'Other Fixture User'))
     [void](Git $other @('config', 'user.email', 'other-fixture@defect.invalid'))
     [void](Git $other @('config', 'commit.gpgsign', 'false'))
     [void](Git $other @('lfs', 'install', '--local'))
-    Write-Text (Join-Path $other 'README.txt') "incoming clean remote update`n"
-    [void](Git $other @('add', '--', 'README.txt'))
-    [void](Git $other @('commit', '-m', 'Incoming unrelated project update'))
+    Write-Text (Join-Path $other $FileName) $Contents
+    [void](Git $other @('add', '--', $FileName))
+    [void](Git $other @('commit', '-m', 'Incoming project update'))
     [void](Git $other @('push', 'origin', 'main'))
+}
+
+Test-Case 'incoming-engine-change-refusal' {
+    $f = New-Fixture 'incoming-engine-change-refusal'
+    $checkout = New-HeroCheckout $f
+    Push-IncomingFile $f 'Fixture.uproject' '{"FileVersion":3,"EngineAssociation":"5.9"}'
+    $incoming = (Git $f.Origin @('rev-parse', 'refs/heads/main')).Output.Trim()
+    $run = Invoke-Worker $f -Checkout $checkout -Hero '5.8'
+    Assert ($run.ExitCode -ne 0 -and $run.Result.Status -eq 'Error') 'Worker accepted a 5.8 hero after an incoming upgrade to 5.9'
+    Assert ((Git $f.Origin @('rev-parse', 'refs/heads/main')).Output.Trim() -eq $incoming) 'Engine change refusal pushed a plugin commit'
+    Assert-OriginalPlugin $f
+}
+
+Test-Case 'incoming-fast-forward' {
+    $f = New-Fixture 'incoming-fast-forward'
+    Push-IncomingFile $f 'README.txt' "incoming clean remote update`n"
     Assert-Success (Invoke-Worker $f)
     Assert-Synced $f
     Assert ((Get-Content -LiteralPath (Join-Path $f.Repository 'README.txt') -Raw) -eq "incoming clean remote update`n") 'Remote fast-forward content did not arrive'
