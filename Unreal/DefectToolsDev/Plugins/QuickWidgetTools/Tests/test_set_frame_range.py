@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 
 DEFAULT_SCRIPT_PATH = (
@@ -32,10 +33,17 @@ class FakeMovieSceneSubSection:
             first_loop_start_frame_offset=0,
             end_frame_offset=0,
             time_scale=1.0,
+            can_loop=False,
         )
 
     def get_sequence(self) -> FakeLevelSequence | None:
         return self.sequence
+
+    def has_start_frame(self) -> bool:
+        return True
+
+    def has_end_frame(self) -> bool:
+        return True
 
     def get_start_frame(self) -> int:
         return self.start_frame
@@ -127,6 +135,9 @@ class FakeLevelSequence:
     def get_playback_start(self) -> int:
         return self.start_frame
 
+    def get_display_rate(self) -> SimpleNamespace:
+        return SimpleNamespace(numerator=25, denominator=1)
+
     def get_playback_end(self) -> int:
         return self.exclusive_end_frame
 
@@ -150,11 +161,15 @@ class FakeLevelSequence:
 
 
 class FakeShotDataAsset:
-    def __init__(self, start_frame: int, end_frame: int) -> None:
+    def __init__(self, start_frame: int, end_frame: int, path_name: str) -> None:
+        self.path_name = path_name
         self.properties = {
             "StartFrame": start_frame,
             "EndFrame": end_frame,
         }
+
+    def get_path_name(self) -> str:
+        return self.path_name
 
     def get_editor_property(self, property_name: str) -> int:
         return self.properties[property_name]
@@ -180,7 +195,7 @@ class UnrealBoundary(ModuleType):
     def __init__(self) -> None:
         super().__init__("unreal")
         self.master = FakeLevelSequence(0, 101)
-        self.data_asset = FakeShotDataAsset(0, 100)
+        self.data_asset = FakeShotDataAsset(0, 100, self.DATA_PATH)
         self.child: FakeLevelSequence | None = None
         self.loaded_paths: list[str] = []
         self.saved_assets: list[object] = []
@@ -261,17 +276,31 @@ class UnrealBoundary(ModuleType):
 
 
 def load_set_frame_range(unreal_boundary: UnrealBoundary):
-    sys.modules["unreal"] = unreal_boundary
     spec = importlib.util.spec_from_file_location(
         "set_frame_range_under_test", SCRIPT_PATH
     )
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
-    spec.loader.exec_module(module)
+    with patch.dict(sys.modules, {"unreal": unreal_boundary}), patch.object(
+        sys, "path", [str(SCRIPT_PATH.parent), *sys.path]
+    ):
+        spec.loader.exec_module(module)
     return module
 
 
 class SetFrameRangeTests(unittest.TestCase):
+    def test_rejects_data_redirect_to_another_full_shot_id(self) -> None:
+        unreal_boundary = UnrealBoundary()
+        unreal_boundary.data_asset.path_name = UnrealBoundary.DATA_PATH.replace(
+            "TIC_000_0450", "TIC_001_0450"
+        )
+        set_frame_range = load_set_frame_range(unreal_boundary)
+        result = set_frame_range.run("S3Bishop", "TIC", "TIC_000_0450", 3, 90)
+        self.assertFalse(result)
+        self.assertEqual([UnrealBoundary.DATA_PATH], unreal_boundary.loaded_paths)
+        self.assertEqual([], unreal_boundary.saved_assets)
+        self.assertEqual({"StartFrame": 0, "EndFrame": 100}, unreal_boundary.data_asset.properties)
+
     def test_unchanged_request_checks_sequences_without_saving(self) -> None:
         unreal_boundary = UnrealBoundary()
         set_frame_range = load_set_frame_range(unreal_boundary)
@@ -308,7 +337,7 @@ class SetFrameRangeTests(unittest.TestCase):
         self.assertIn(unreal_boundary.data_asset, unreal_boundary.saved_assets)
         self.assertNotIn(unreal_boundary.child, unreal_boundary.saved_assets)
 
-    def test_changed_request_saves_a_child_with_nonzero_timing_offsets(self) -> None:
+    def test_changed_request_preserves_unbound_subsection_offsets(self) -> None:
         unreal_boundary = UnrealBoundary()
         unreal_boundary.add_already_correct_child(requested_end_frame=110)
         child_section = unreal_boundary.child.subsections[0]
@@ -324,8 +353,8 @@ class SetFrameRangeTests(unittest.TestCase):
         )
 
         self.assertTrue(result)
-        self.assertIn(unreal_boundary.child, unreal_boundary.saved_assets)
-        self.assertEqual(0, child_section.parameters.start_frame_offset)
+        self.assertEqual([unreal_boundary.master, unreal_boundary.data_asset], unreal_boundary.saved_assets)
+        self.assertEqual(5, child_section.parameters.start_frame_offset)
 
     def test_matching_data_range_reconciles_divergent_sequence_assets(self) -> None:
         unreal_boundary = UnrealBoundary()
@@ -344,7 +373,7 @@ class SetFrameRangeTests(unittest.TestCase):
         self.assertEqual(101, unreal_boundary.master.exclusive_end_frame)
         self.assertEqual([unreal_boundary.master], unreal_boundary.saved_assets)
 
-    def test_matching_data_range_aligns_and_unlocks_child_playback(self) -> None:
+    def test_matching_data_and_master_skip_locked_child_playback(self) -> None:
         unreal_boundary = UnrealBoundary()
         child = FakeLevelSequence(
             12,
@@ -367,12 +396,13 @@ class SetFrameRangeTests(unittest.TestCase):
         )
 
         self.assertTrue(result)
-        self.assertEqual(0, child.start_frame)
-        self.assertEqual(101, child.exclusive_end_frame)
-        self.assertFalse(child.playback_range_locked)
-        self.assertEqual([child], unreal_boundary.saved_assets)
+        self.assertEqual(12, child.start_frame)
+        self.assertEqual(70, child.exclusive_end_frame)
+        self.assertTrue(child.playback_range_locked)
+        self.assertNotIn(UnrealBoundary.CHILD_PATH, unreal_boundary.loaded_paths)
+        self.assertEqual([], unreal_boundary.saved_assets)
 
-    def test_matching_data_range_clamps_child_camera_cuts(self) -> None:
+    def test_matching_data_and_master_preserve_child_camera_cuts(self) -> None:
         unreal_boundary = UnrealBoundary()
         camera_cut = FakeMovieSceneSubSection(15, 75)
         child = FakeLevelSequence(
@@ -396,9 +426,10 @@ class SetFrameRangeTests(unittest.TestCase):
         )
 
         self.assertTrue(result)
-        self.assertEqual(0, camera_cut.start_frame)
-        self.assertEqual(101, camera_cut.exclusive_end_frame)
-        self.assertEqual([child], unreal_boundary.saved_assets)
+        self.assertEqual(15, camera_cut.start_frame)
+        self.assertEqual(75, camera_cut.exclusive_end_frame)
+        self.assertNotIn(UnrealBoundary.CHILD_PATH, unreal_boundary.loaded_paths)
+        self.assertEqual([], unreal_boundary.saved_assets)
 
     def test_repeating_a_successful_change_triggers_no_additional_saves(self) -> None:
         unreal_boundary = UnrealBoundary()
@@ -440,14 +471,18 @@ class SetFrameRangeTests(unittest.TestCase):
 
         self.assertEqual([sub_track_section, shot_track_section], sections)
 
-    def test_run_reconciles_sub_and_cinematic_shot_track_sections(self) -> None:
+    def test_run_preserves_timed_sub_and_cinematic_shot_track_sections(self) -> None:
         unreal_boundary = UnrealBoundary()
-        sub_track_section = FakeMovieSceneSubSection(5, 80)
+        sub_track_section = FakeMovieSceneSubSection(
+            5, 80, FakeLevelSequence(0, 101, UnrealBoundary.CHILD_PATH)
+        )
         sub_track_section.parameters.start_frame_offset = 3
         sub_track_section.parameters.first_loop_start_frame_offset = 4
         sub_track_section.parameters.end_frame_offset = 5
         sub_track_section.parameters.time_scale = 0.5
-        shot_track_section = FakeMovieSceneSubSection(10, 90)
+        shot_track_section = FakeMovieSceneSubSection(
+            10, 90, FakeLevelSequence(0, 101, UnrealBoundary.CHILD_PATH + "_Alternate")
+        )
         unreal_boundary.master.subsections = [sub_track_section]
         unreal_boundary.master.shot_subsections = [shot_track_section]
         set_frame_range = load_set_frame_range(unreal_boundary)
@@ -456,35 +491,41 @@ class SetFrameRangeTests(unittest.TestCase):
             "S3Bishop",
             "TIC",
             "TIC_000_0450",
-            0,
-            100,
+            3,
+            96,
         )
 
         self.assertTrue(result)
-        for section in (sub_track_section, shot_track_section):
-            self.assertEqual(0, section.start_frame)
-            self.assertEqual(101, section.exclusive_end_frame)
-        self.assertEqual(0, sub_track_section.parameters.start_frame_offset)
-        self.assertEqual(0, sub_track_section.parameters.first_loop_start_frame_offset)
-        self.assertEqual(0, sub_track_section.parameters.end_frame_offset)
-        self.assertEqual(1.0, sub_track_section.parameters.time_scale)
-        self.assertEqual([unreal_boundary.master], unreal_boundary.saved_assets)
+        self.assertEqual((5, 80), (sub_track_section.start_frame, sub_track_section.exclusive_end_frame))
+        self.assertEqual((10, 90), (shot_track_section.start_frame, shot_track_section.exclusive_end_frame))
+        self.assertEqual(3, sub_track_section.parameters.start_frame_offset)
+        self.assertEqual(4, sub_track_section.parameters.first_loop_start_frame_offset)
+        self.assertEqual(5, sub_track_section.parameters.end_frame_offset)
+        self.assertEqual(0.5, sub_track_section.parameters.time_scale)
+        self.assertEqual([unreal_boundary.master, unreal_boundary.data_asset], unreal_boundary.saved_assets)
 
-    def test_run_uses_direct_property_fallback_for_subsection_timing(self) -> None:
+    def test_only_explicit_alignment_resets_direct_subsection_timing(self) -> None:
         unreal_boundary = UnrealBoundary()
         section = FakeDirectPropertySubSection(0, 101)
+        section.sequence = FakeLevelSequence(0, 101, UnrealBoundary.CHILD_PATH)
         unreal_boundary.master.subsections = [section]
         set_frame_range = load_set_frame_range(unreal_boundary)
+        before = section.direct_properties.copy()
 
         result = set_frame_range.run(
             "S3Bishop",
             "TIC",
             "TIC_000_0450",
-            0,
-            100,
+            10,
+            90,
         )
 
         self.assertTrue(result)
+        self.assertEqual(before, section.direct_properties)
+        self.assertEqual([unreal_boundary.master, unreal_boundary.data_asset], unreal_boundary.saved_assets)
+
+        # Companion alignment tools still explicitly request zero offsets.
+        self.assertTrue(set_frame_range._zero_subsection_offsets(section))
         self.assertEqual(
             {
                 "start_frame_offset": 0,
@@ -494,11 +535,9 @@ class SetFrameRangeTests(unittest.TestCase):
             },
             section.direct_properties,
         )
-        self.assertEqual([unreal_boundary.master], unreal_boundary.saved_assets)
 
-    def test_reconciles_recursive_subsections_offsets_locks_and_camera_cuts(self) -> None:
+    def test_trim_preserves_authored_subtree_offsets_locks_and_camera_cuts(self) -> None:
         unreal_boundary = UnrealBoundary()
-        requested_exclusive_end = 101
 
         grandchild_camera_cut = FakeMovieSceneSubSection(12, 70)
         grandchild = FakeLevelSequence(
@@ -531,32 +570,59 @@ class SetFrameRangeTests(unittest.TestCase):
             "S3Bishop",
             "TIC",
             "TIC_000_0450",
-            0,
-            100,
+            5,
+            95,
         )
 
         self.assertTrue(result)
-        for sequence in (child, grandchild):
-            self.assertEqual(0, sequence.start_frame)
-            self.assertEqual(requested_exclusive_end, sequence.exclusive_end_frame)
-            self.assertFalse(sequence.playback_range_locked)
-
-        for section in (
-            master_shot_section,
-            nested_section,
-            child_camera_cut,
-            grandchild_camera_cut,
+        for item, start, end in (
+            (unreal_boundary.master, 5, 96),
+            (master_shot_section, 5, 90),
+            (child, 8, 80),
+            (child_camera_cut, 8, 80),
+            (grandchild, 12, 70),
+            (nested_section, 12, 70),
+            (grandchild_camera_cut, 12, 70),
         ):
-            self.assertEqual(0, section.start_frame)
-            self.assertEqual(requested_exclusive_end, section.exclusive_end_frame)
+            self.assertEqual((start, end), (item.start_frame, item.exclusive_end_frame))
+        for sequence in (child, grandchild):
+            self.assertTrue(sequence.playback_range_locked)
+        self.assertEqual(6, master_shot_section.parameters.start_frame_offset)
+        self.assertEqual(4, nested_section.parameters.first_loop_start_frame_offset)
+        self.assertEqual([unreal_boundary.master, unreal_boundary.data_asset], unreal_boundary.saved_assets)
 
-        self.assertEqual(0, master_shot_section.parameters.start_frame_offset)
-        self.assertEqual(0, nested_section.parameters.first_loop_start_frame_offset)
-        self.assertCountEqual(
-            [unreal_boundary.master, child, grandchild],
-            unreal_boundary.saved_assets,
+    def test_aligned_recursive_trim_updates_endpoints_and_restores_locks(self) -> None:
+        boundary = UnrealBoundary()
+        cut = FakeMovieSceneSubSection(0, 101)
+        grandchild = FakeLevelSequence(
+            0, 101, UnrealBoundary.CHILD_PATH + "_Nested",
+            camera_cut_sections=[cut], playback_range_locked=True,
         )
-        self.assertNotIn(unreal_boundary.data_asset, unreal_boundary.saved_assets)
+        nested = FakeMovieSceneSubSection(0, 101, grandchild)
+        child = FakeLevelSequence(
+            0, 101, UnrealBoundary.CHILD_PATH,
+            subsections=[nested], playback_range_locked=True,
+        )
+        section = FakeMovieSceneSubSection(0, 101, child)
+        boundary.master.shot_subsections = [section]
+        boundary.child = child
+        # UE 5.8 represents time scale as a time warp rather than a float.
+        section.parameters.time_scale = SimpleNamespace(play_rate=1.0)
+        boundary.MovieSceneTimeWarpExtensions = SimpleNamespace(
+            break_time_warp=lambda value: value.play_rate
+        )
+        set_frame_range = load_set_frame_range(boundary)
+
+        self.assertTrue(set_frame_range.run("S3Bishop", "TIC", "TIC_000_0450", 5, 95))
+        for item in (boundary.master, section, child, nested, grandchild, cut):
+            self.assertEqual((5, 96), (item.start_frame, item.exclusive_end_frame))
+        for sequence in (child, grandchild):
+            self.assertTrue(sequence.playback_range_locked)
+        self.assertEqual({"StartFrame": 5, "EndFrame": 95}, boundary.data_asset.properties)
+        self.assertCountEqual(
+            [boundary.master, child, grandchild, boundary.data_asset],
+            boundary.saved_assets,
+        )
 
 
 if __name__ == "__main__":

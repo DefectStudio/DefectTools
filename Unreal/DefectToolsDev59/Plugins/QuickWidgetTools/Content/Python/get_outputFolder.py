@@ -205,7 +205,8 @@ def _find_key_anywhere(text, key):
     return matches
 
 
-def run():
+def run(*, sync_output_path=True):
+    """Pass sync_output_path=False for read-only imports and exports."""
     try:
         settings_path = _get_settings_file_path()
         if not os.path.exists(settings_path):
@@ -235,7 +236,7 @@ def run():
 
                 saved_output_path, _, _ = _get_section_value(text, _SECTION, _OUTPUT_KEY)
                 saved_output_path = _normalize_path(saved_output_path)
-                if saved_output_path != derived_output_path:
+                if sync_output_path and saved_output_path != derived_output_path:
                     _log(
                         f"Synchronizing {_OUTPUT_KEY}. Previous='{saved_output_path}', "
                         f"New='{derived_output_path}'"

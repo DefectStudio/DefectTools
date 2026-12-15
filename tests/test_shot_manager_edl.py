@@ -22,6 +22,8 @@ from portable_pipe_tools.show_manager.shot_manager_core import (
     format_shot_frame_range,
     parse_resolve_edl_xml,
     refresh_edl_proposed_range,
+    find_shot_folders,
+    SequenceManifestError,
 )
 
 
@@ -84,6 +86,103 @@ def _with_frame_dimensions(text: str) -> str:
 
 
 class ShotManagerEdlTests(unittest.TestCase):
+    def test_unmarked_gap_is_confirmable_includes_slate_and_cuts_before_grouping(self):
+        xml = _edit(
+            _clip("EVO_000_0010.mp4", 0, 20)
+            + _clip("EndCard.jpg", 20, 25)
+            + _clip("EVO_001_0010.mp4", 245, 300)
+            + _clip("EVO_000_0010.mp4", 300, 320),
+            marks="<rate><timebase>24</timebase></rate><in>-1</in><out>-1</out>",
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "edit.xml"
+            path.write_text(xml, encoding="utf-8")
+            preview = parse_resolve_edl_xml(path)
+            self.assertTrue(preview.suggested_out)
+            self.assertEqual((0, 25, 320), (preview.edit_in, preview.edit_out, preview.timeline_duration))
+            self.assertEqual(["EVO_000_0010"], [i.shot_name for i in preview.occurrences])
+            app = object.__new__(ShotManagerApp)
+            app.root = Mock()
+            with patch("tkinter.simpledialog.askstring", return_value=None):
+                self.assertIsNone(app._choose_edit_limits(preview))
+            with patch("tkinter.simpledialog.askstring", return_value="5 - 320"):
+                full = app._choose_edit_limits(preview)
+            self.assertFalse(full.suggested_out)
+            self.assertEqual(5, full.occurrences[0].source_in)
+            self.assertEqual(3, len(full.occurrences))
+            with self.assertRaises(ValueError):
+                parse_resolve_edl_xml(path, edit_limits=(20, 19))
+        marked = _parse_xml_text(xml.replace("<out>-1</out>", "<out>320</out>"))
+        self.assertFalse(marked.suggested_out)
+        self.assertEqual(3, len(marked.occurrences))
+
+    def test_visible_30fps_source_in_24fps_timeline_rounds_outwards(self):
+        rate = "<rate><timebase>24</timebase></rate>"
+        clip = _clip("EVO_000_0010.mp4", 0, 160, rate + (
+            "<file><name>EVO_000_0010.mp4</name><duration>200</duration>"
+            "<rate><timebase>30</timebase></rate></file>"
+        ))
+        edit = _parse_xml_text(_edit(clip, marks=rate), edit_limits=(1, 159))
+        row = _shot_row("EVO_000_0010", 1, True)
+        row.start_frame, row.end_frame = 1001, 1200
+        apply_edl_sequence_comparison([row], edit, "EVO", 1, handle_frame_count=0)
+        self.assertEqual((1002, 1199), row.edl_proposed_range)
+
+    def test_unsafe_return_prevents_trimming_the_whole_shot(self):
+        for detail in (
+            "<filter><effect><effectid>timeremap</effectid></effect></filter>",
+            "<file><name>EVO_000_0010.mp4</name><duration>96</duration></file>",
+            "<file><name>EVO_000_0010.mp4</name><duration>34</duration></file>",
+        ):
+            with self.subTest(detail=detail):
+                edit = _parse_xml_text(_edit(
+                    _clip("EVO_000_0010.mp4", 0, 10) +
+                    _clip("EVO_000_0010.mp4", 10, 20) +
+                    _clip("EVO_000_0010.mp4", 30, 40, detail)
+                ))
+                row = _shot_row("EVO_000_0010", 1, False)
+                row.start_frame, row.end_frame = 1001, 1100
+                result = apply_edl_sequence_comparison([row], edit, "EVO", 1, 0)
+                self.assertEqual(1, result.return_cut_count)
+                self.assertTrue(row.edl_is_active)
+                self.assertTrue(row.edl_range_warning)
+                refresh_edl_proposed_range(row, 100)
+                self.assertIsNone(row.edl_proposed_range)
+
+    def test_zoomed_static_picture_can_still_cover_the_lower_shot(self):
+        motion = ("<filter><effect><effectid>basic</effectid>"
+                  "<parameter><parameterid>scale</parameterid><value>178</value></parameter>"
+                  "<parameter><parameterid>center</parameterid><value><horiz>0</horiz>"
+                  "<vert>0.158333</vert></value></parameter></effect></filter>")
+        for amount, count in (("0.158333", 1), ("0.45", 2)):
+            result = _parse_xml_text(_edit(
+                _clip("EVO_000_2080.mp4", 0, 8),
+                _clip("EVO_000_3065.mp4", 0, 8, motion.replace("0.158333", amount)),
+            ))
+            self.assertEqual(count, len(result.occurrences))
+
+    def test_wrong_show_stale_manifest_and_zero_match_cannot_export(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "pvplaunch"
+            path = root / "sequences/EVO/evo_sequence_shots_manifest.json"
+            path.parent.mkdir(parents=True)
+            data = {"show_name": "wrong", "sequence_name": "EVO",
+                    "shots": [{"shot_name": "EVO_001_0010", "order": 105}]}
+            path.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaises(SequenceManifestError):
+                find_shot_folders(root, "EVO")
+            data["show_name"] = "pvplaunch"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            rows = find_shot_folders(root, "EVO")
+            edit = _parse_xml_text(_edit(_clip("EVO_000_0010.mp4", 0, 8)))
+            apply_edl_sequence_comparison(rows, edit, "EVO", 1)
+            with self.assertRaisesRegex(ValueError, "No full shot IDs"):
+                export_edl_updates_to_sequence_manifest(path, rows, "EVO")
+            data["generated_utc"] = "new export"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Unreal export changed"):
+                export_edl_updates_to_sequence_manifest(path, rows, "EVO")
+
     def test_same_minor_number_in_000_and_001_remains_distinct_through_export(self) -> None:
         imported = _parse_xml_text(_edit(
             _clip("PVP_001_0050_beauty_v003.mp4", 0, 10),
@@ -725,6 +824,7 @@ class ShotManagerEdlTests(unittest.TestCase):
             app._set_status = Mock()
             for widget_name in (
                 "first_shot_number_entry", "import_edl_button",
+                "edit_limits_button", "range_review_button",
                 "clear_edl_button", "export_sequence_json_button",
             ):
                 setattr(app, widget_name, Mock())

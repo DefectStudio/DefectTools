@@ -171,60 +171,14 @@ def _is_level_sequence_asset_path(asset_path, asset_name):
     return False
 
 
-def _find_fallback_data_asset_in_shot_folder(shot_folder_path, shot_name):
-    editor_asset_lib = unreal.EditorAssetLibrary
-
-    if not editor_asset_lib.does_directory_exist(shot_folder_path):
-        _log_verbose(f"Shot folder does not exist for '{shot_name}': {shot_folder_path}")
-        return None
-
-    asset_paths = editor_asset_lib.list_assets(
-        shot_folder_path,
-        recursive=False,
-        include_folder=False,
-    )
-
-    if not asset_paths:
-        _log_verbose(f"No assets in shot folder for fallback data asset lookup: {shot_folder_path}")
-        return None
-
-    preferred_name = f"{shot_name}_Data"
-    fallback_candidate_path = None
-
-    for asset_path in asset_paths:
-        asset_name = _extract_asset_name(asset_path)
-        if asset_name == preferred_name:
-            fallback_candidate_path = asset_path
-            break
-
-        if asset_name.endswith("_Data") and fallback_candidate_path is None:
-            fallback_candidate_path = asset_path
-
-    if not fallback_candidate_path:
-        _log_verbose(f"No fallback shot data asset candidates found in folder: {shot_folder_path}")
-        return None
-
-    loaded = unreal.load_asset(fallback_candidate_path)
-    if not loaded:
-        _log_error(f"Failed to load fallback shot data asset: {fallback_candidate_path}")
-        return None
-
-    _log_verbose(f"Loaded fallback shot data asset for '{shot_name}': {fallback_candidate_path}")
-    return loaded
-
-
 def _load_data_asset_for_shot(shot_folder_path, shot_name):
-    editor_asset_lib = unreal.EditorAssetLibrary
-    expected_data_asset_path = _build_expected_data_asset_path(shot_folder_path, shot_name)
-
-    if editor_asset_lib.does_asset_exist(expected_data_asset_path):
-        loaded = unreal.load_asset(expected_data_asset_path)
-        if loaded:
-            _log_verbose(f"Loaded expected shot data asset for '{shot_name}': {expected_data_asset_path}")
-            return loaded
-        _log_error(f"Failed to load expected shot data asset for '{shot_name}': {expected_data_asset_path}")
-
-    return _find_fallback_data_asset_in_shot_folder(shot_folder_path, shot_name)
+    path = _build_expected_data_asset_path(shot_folder_path, shot_name)
+    if unreal.EditorAssetLibrary.does_asset_exist(path):
+        asset = unreal.load_asset(path)
+        if asset and str(asset.get_path_name()).casefold() == path.casefold():
+            return asset
+    _log_warning(f"Skipping {shot_name}. Missing or redirected shot data at {path}.")
+    return None
 
 
 def _normalize_level_object_path(level_value):

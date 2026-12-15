@@ -3,7 +3,10 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
+from fractions import Fraction
+import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -12,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 import xml.etree.ElementTree as ET
 from urllib.parse import unquote
 
@@ -30,6 +33,7 @@ RENDER_CONTEXT_SEGMENTS = ("lite", "unreal", "_output")
 HERO_MP4_SUFFIX = "_heroMP4s"
 EDL_EMPTY_DISPLAY = "—"
 EDL_FRAME_HANDLE_COUNT = 10
+EDL_GAP_SECONDS = 5
 
 COLUMN_TITLES = {
     "move": "Move",
@@ -85,6 +89,8 @@ class ShotRow:
     edl_is_active: bool | None = None
     edl_frame_ranges: tuple[tuple[int, int], ...] = ()
     edl_proposed_range: tuple[int, int] | None = None
+    edl_range_warning: str = ""
+    manifest_digest: str = ""
 
 
 class SequenceManifestError(ValueError):
@@ -103,6 +109,8 @@ class EdlShotOccurrence:
     sequence: str
     shot_name: str
     source_name: str
+    timing_warning: str = ""
+    media_duration: int | None = None
 
 
 @dataclass(frozen=True)
@@ -113,6 +121,12 @@ class ResolveEdlImport:
     unrecognized_clip_names: tuple[str, ...]
     covered_shot_names: tuple[str, ...] = ()
     import_warnings: tuple[str, ...] = ()
+    timeline_index: int = 0
+    timeline_duration: int = 0
+    edit_in: int = 0
+    edit_out: int = 0
+    suggested_out: bool = False
+    xml_digest: str = ""
 
 
 class ResolveTimelineSelectionRequired(ValueError):
@@ -137,6 +151,8 @@ class _XmlPictureClip:
     opaque_full_frame: bool
     bounds_known: bool = True
     timing_warning: str = ""
+    media_duration: int | None = None
+    source_rate_ratio: Fraction = Fraction(1)
 
 
 @dataclass(frozen=True)
@@ -320,6 +336,10 @@ def refresh_edl_proposed_range(
     shot_row: ShotRow,
     handle_frame_count: int = EDL_FRAME_HANDLE_COUNT,
 ) -> None:
+    if shot_row.edl_range_warning:
+        # One unresolved use invalidates a trim based on any other uses.
+        shot_row.edl_proposed_range = None
+        return
     if (
         shot_row.keep_range
         and shot_row.start_frame is not None
@@ -470,6 +490,9 @@ def _xml_clip_is_opaque(
         return False
     if frame_size[0] * height != frame_size[1] * width:
         return False
+    scale = 100.0
+    shift = (0.0, 0.0)
+    seen_basic = False
     for filter_node in _xml_children(clip, "filter"):
         if _xml_text(filter_node, "enabled", "TRUE").upper() in ("FALSE", "0", "NO"):
             continue
@@ -477,6 +500,10 @@ def _xml_clip_is_opaque(
         effect_id = _xml_text(effect, "effectid").lower()
         if effect_id not in ("basic", "crop", "opacity"):
             return False
+        if effect_id == "basic":
+            if seen_basic:
+                return False
+            seen_basic = True
         for parameter in _xml_children(effect, "parameter"):
             if any(_xml_local_name(node.tag) == "keyframe" for node in parameter.iter()):
                 return False
@@ -484,14 +511,18 @@ def _xml_clip_is_opaque(
             value_node = _xml_child(parameter, "value")
             try:
                 if effect_id == "basic" and key in ("center", "centerOffset"):
-                    if any(float(_xml_text(value_node, axis, "0")) != 0 for axis in ("horiz", "vert")):
+                    offset = tuple(float(_xml_text(value_node, axis, "0")) for axis in ("horiz", "vert"))
+                    if key == "center":
+                        shift = offset
+                    elif any(offset):
                         return False
                 else:
                     value = float(value_node.text) if value_node is not None and value_node.text else None
                     if effect_id == "basic":
                         if key == "scale":
-                            if value is None or value < 100:
+                            if value is None or not math.isfinite(value) or value < 100:
                                 return False
+                            scale = value
                         elif key != "rotation" or value != 0:
                             return False
                     elif effect_id == "crop":
@@ -501,7 +532,10 @@ def _xml_clip_is_opaque(
                         return False
             except (TypeError, ValueError):
                 return False
-    return True
+    # Static Basic Motion center is normalized to the output dimensions.
+    # Zoom can keep both edges covered even with an off-centre image.
+    margin = (scale - 100) / 200
+    return all(abs(offset) <= margin for offset in shift)
 
 
 def _subtract_xml_ranges(
@@ -570,11 +604,22 @@ def _xml_clip_bounds(
     return start, max(start + 1, end), False
 
 
+def _xml_rate(node: ET.Element | None) -> Fraction | None:
+    rate = _xml_child(node, "rate")
+    fps = _coerce_optional_int(_xml_text(rate, "timebase"))
+    if not fps or fps <= 0:
+        return None
+    if _xml_text(rate, "ntsc").lower() in ("true", "yes", "1"):
+        return Fraction(fps * 1000, 1001)
+    return Fraction(fps)
+
+
 def _read_edl_track(
     track: ET.Element,
     track_index: int = 0,
     files: dict[str, ET.Element] | None = None,
     frame_size: tuple[int | None, int | None] = (None, None),
+    sequence_rate: Fraction | None = None,
 ) -> tuple[list[_XmlPictureClip], list[str]]:
     clips: list[_XmlPictureClip] = []
     unrecognized: list[str] = []
@@ -622,15 +667,32 @@ def _read_edl_track(
         opaque = bounds_known and _xml_clip_is_opaque(clip_item, file_node, source_name, frame_size)
         if any(left is not None and right is not None and left < end and right > start for left, right in transitions):
             opaque = False
-        warning = "" if bounds_known else (
-            f"{shot_name or source_name}: unresolved transition timing; retained for review with the original frame range."
-        )
+        clip_rate = _xml_rate(clip_item) or sequence_rate
+        media_rate = _xml_rate(file_node) or clip_rate
+        ratio = media_rate / clip_rate if media_rate and clip_rate else Fraction(1)
+        source_in = _coerce_optional_int(_xml_text(clip_item, "in"))
+        source_out = _coerce_optional_int(_xml_text(clip_item, "out"))
+        warning = ""
+        if not bounds_known:
+            warning = "unresolved transition timing"
+        elif any(
+            _xml_text(node, "enabled", "TRUE").upper() not in ("FALSE", "0", "NO")
+            and _xml_text(_xml_child(node, "effect"), "effectid").lower() == "timeremap"
+            for node in _xml_children(clip_item, "filter")
+        ):
+            # Resolve writes virtual in/out even for freezes and reverse clips.
+            warning = "time remap"
+        elif source_in is not None and source_out is not None:
+            if source_in < 0 or source_out - source_in != end - start:
+                warning = "non-linear or invalid source timing"
+            elif clip_rate and sequence_rate and clip_rate != sequence_rate:
+                warning = "mixed edit timebases"
+        if warning:
+            source_in = source_out = None
         clips.append(_XmlPictureClip(
-            start, end,
-            _coerce_optional_int(_xml_text(clip_item, "in")) if bounds_known else None,
-            _coerce_optional_int(_xml_text(clip_item, "out")) if bounds_known else None,
+            start, end, source_in, source_out,
             sequence_name, shot_name, source_name, track_index, clip_index, opaque,
-            bounds_known, warning,
+            bounds_known, warning, _coerce_optional_int(_xml_text(file_node, "duration")), ratio,
         ))
     return clips, unrecognized
 
@@ -649,15 +711,40 @@ def _editable_xml_sequences(root: ET.Element) -> list[ET.Element]:
     return result
 
 
+def _suggest_edit_out(
+    clips: list[_XmlPictureClip], start: int, rate: Fraction | None,
+) -> int | None:
+    """Suggest the first long picture gap between shots, including slates in coverage."""
+    if not rate or any(not clip.bounds_known for clip in clips):
+        return None
+    last_shot = max(clip.timeline_start for clip in clips if clip.shot_name)
+    seen_shot = False
+    cursor = start
+    for clip in sorted(clips, key=lambda item: item.timeline_start):
+        if clip.timeline_end <= start:
+            continue
+        if seen_shot and clip.timeline_start <= last_shot and clip.timeline_start - cursor >= rate * EDL_GAP_SECONDS:
+            return cursor
+        cursor = max(cursor, clip.timeline_end)
+        seen_shot = seen_shot or bool(clip.shot_name)
+    return None
+
+
 def parse_resolve_edl_xml(
     xml_path: str | Path, *, timeline_index: int | None = None,
+    edit_limits: tuple[int, int] | None = None,
 ) -> ResolveEdlImport:
-    """Read one explicitly selected XMEML edit, preserving complete shot IDs."""
+    """Read one XMEML edit. Limits are relative [In, Out) timeline frames.
+
+    A gap-based preview is marked suggested_out for confirmation in the UI.
+    Explicit limits take precedence over both the XML marks and gap detection.
+    """
     resolved_xml_path = _as_path(xml_path)
     if not resolved_xml_path.is_file():
         raise FileNotFoundError(f"Resolve XML file does not exist: {resolved_xml_path}")
     try:
-        xml_root = ET.parse(resolved_xml_path).getroot()
+        xml_bytes = resolved_xml_path.read_bytes()
+        xml_root = ET.fromstring(xml_bytes)
     except ET.ParseError as error:
         raise ValueError(f"Could not parse Resolve XML: {error}") from error
     if _xml_local_name(xml_root.tag) != "xmeml":
@@ -678,7 +765,7 @@ def parse_resolve_edl_xml(
         files = {**global_files, **_xml_file_definitions(sequence)}
         clips, unrecognized = [], []
         for track_index, track in enumerate(_xml_children(video, "track")):
-            track_clips, ignored = _read_edl_track(track, track_index, files, frame_size)
+            track_clips, ignored = _read_edl_track(track, track_index, files, frame_size, _xml_rate(sequence))
             clips.extend(track_clips)
             unrecognized.extend(ignored)
         if any(clip.shot_name for clip in clips):
@@ -695,19 +782,31 @@ def parse_resolve_edl_xml(
     mark_in = _coerce_optional_int(_xml_text(sequence, "in"))
     mark_out = _coerce_optional_int(_xml_text(sequence, "out"))
     start_limit = mark_in if mark_in is not None and mark_in >= 0 else 0
-    end_limit = mark_out if mark_out is not None and mark_out > start_limit else None
+    duration = max(_coerce_optional_int(_xml_text(sequence, "duration")) or 0,
+                   max(clip.timeline_end for clip in clips))
+    suggested_out = False
+    if edit_limits is not None:
+        start_limit, end_limit = edit_limits
+    elif mark_out is not None and mark_out > 0:
+        end_limit = mark_out
+    else:
+        suggestion = _suggest_edit_out(clips, start_limit, _xml_rate(sequence))
+        suggested_out = suggestion is not None
+        end_limit = suggestion or duration
+    if not 0 <= start_limit < end_limit <= duration:
+        raise ValueError(f"Choose timeline frames with 0 <= In < Out <= {duration}.")
     visible_occurrences = []
     for clip in clips:
         if not clip.shot_name:
             continue
+        start = max(clip.timeline_start, start_limit)
+        end = min(clip.timeline_end, end_limit)
+        if end <= start:
+            continue
         if not clip.bounds_known:
             visible_occurrences.append((
-                clip.timeline_start, clip.timeline_end, clip, None, None,
+                start, end, clip, None, None,
             ))
-            continue
-        start = max(clip.timeline_start, start_limit)
-        end = min(clip.timeline_end, end_limit) if end_limit is not None else clip.timeline_end
-        if end <= start:
             continue
         covers = [
             (other.timeline_start, other.timeline_end)
@@ -716,17 +815,19 @@ def parse_resolve_edl_xml(
         ]
         for left, right in _subtract_xml_ranges(start, end, covers):
             source_in, source_out = clip.source_in, clip.source_out
-            if (source_in is not None and source_out is not None
-                    and source_out - source_in == clip.timeline_end - clip.timeline_start):
+            if source_in is not None and source_out is not None:
                 source_in += left - clip.timeline_start
                 source_out = source_in + right - left
-            # For retimed clips, retain the full source range rather than guessing
-            # a linear mapping for an XML time-remap curve.
+                # Convert visible clip frames to native render frames. Round
+                # outwards and only then convert to inclusive Unreal bounds.
+                source_in = math.floor(source_in * clip.source_rate_ratio)
+                source_out = math.ceil(source_out * clip.source_rate_ratio)
             visible_occurrences.append((left, right, clip, source_in, source_out))
     visible_occurrences.sort(key=lambda item: (item[0], item[1], item[2].track_index, item[2].clip_index))
     occurrences = tuple(
         EdlShotOccurrence(index, left, right, source_in, source_out,
-                          clip.sequence, clip.shot_name, clip.source_name)
+                          clip.sequence, clip.shot_name, clip.source_name,
+                          clip.timing_warning, clip.media_duration)
         for index, (left, right, clip, source_in, source_out) in enumerate(visible_occurrences, 1)
     )
     if not occurrences:
@@ -736,11 +837,12 @@ def parse_resolve_edl_xml(
         clip.shot_name for clip in clips
         if clip.shot_name and clip.shot_name not in visible_names
         and clip.timeline_end > start_limit
-        and (end_limit is None or clip.timeline_start < end_limit)
+        and clip.timeline_start < end_limit
     ))
     return ResolveEdlImport(
         resolved_xml_path, timeline_name, occurrences, tuple(unrecognized), covered_names,
-        tuple(clip.timing_warning for clip in clips if clip.shot_name and clip.timing_warning),
+        tuple(dict.fromkeys(f"{item.shot_name}: {item.timing_warning}" for item in occurrences if item.timing_warning)),
+        timeline_index, duration, start_limit, end_limit, suggested_out, hashlib.sha256(xml_bytes).hexdigest(),
     )
 
 
@@ -751,6 +853,7 @@ def clear_edl_comparison(shot_rows: list[ShotRow]) -> None:
         shot_row.edl_is_active = None
         shot_row.edl_frame_ranges = ()
         shot_row.edl_proposed_range = None
+        shot_row.edl_range_warning = ""
 
 
 def apply_edl_sequence_comparison(
@@ -815,6 +918,7 @@ def apply_edl_sequence_comparison(
         ordered_edl_shot_names.append(shot_key)
 
     clear_edl_comparison(sequence_rows)
+    return_count = 0
     for order_offset, shot_name in enumerate(ordered_edl_shot_names):
         shot_row = rows_by_name.get(shot_name)
         if shot_row is None:
@@ -822,18 +926,30 @@ def apply_edl_sequence_comparison(
         shot_row.edl_is_active = True
         shot_row.edl_order = first_order + order_offset
         edl_frame_ranges: list[tuple[int, int]] = []
-        if shot_row.start_frame is not None:
-            for occurrence in occurrences_by_shot_name.get(shot_name, []):
-                if occurrence.source_in is None or occurrence.source_out is None:
-                    continue
-                # Resolve XMEML source-out frames are exclusive. Manifest ranges
-                # are inclusive, so subtract one when displaying the used range.
-                edl_start_frame = shot_row.start_frame + occurrence.source_in
-                edl_end_frame = shot_row.start_frame + occurrence.source_out - 1
-                frame_range = (edl_start_frame, edl_end_frame)
-                if edl_end_frame >= edl_start_frame and frame_range not in edl_frame_ranges:
+        previous_end = None
+        for occurrence in occurrences_by_shot_name[shot_name]:
+            if previous_end is not None and occurrence.timeline_start > previous_end:
+                return_count += 1
+            previous_end = max(previous_end or 0, occurrence.timeline_end)
+            if shot_row.start_frame is None or shot_row.end_frame is None:
+                continue
+            length = shot_row.end_frame - shot_row.start_frame + 1
+            start, stop = occurrence.source_in, occurrence.source_out
+            duration = occurrence.media_duration
+            if start is None or stop is None:
+                shot_row.edl_range_warning = occurrence.timing_warning or "missing source timing"
+            elif not 0 <= start < stop <= length:
+                shot_row.edl_range_warning = "source outside Unreal range"
+            elif duration is not None and (stop > duration or abs(length - duration) > 1):
+                # A different render version or an already-trimmed Unreal range
+                # can have a different origin. Never rebase that source blindly.
+                shot_row.edl_range_warning = f"media {duration}f vs Unreal {length}f"
+            else:
+                frame_range = (shot_row.start_frame + start, shot_row.start_frame + stop - 1)
+                if frame_range not in edl_frame_ranges:
                     edl_frame_ranges.append(frame_range)
-        shot_row.edl_frame_ranges = tuple(edl_frame_ranges)
+        if not shot_row.edl_range_warning:
+            shot_row.edl_frame_ranges = tuple(edl_frame_ranges)
 
     inactive_rows = sorted(
         (
@@ -875,13 +991,13 @@ def apply_edl_sequence_comparison(
         inactive_count=sum(
             1 for shot_row in sequence_rows if shot_row.edl_is_active is False
         ),
-        return_cut_count=len(matched_occurrences) - len(ordered_edl_shot_names),
+        return_cut_count=return_count,
         missing_shot_names=missing_shot_names,
     )
 
 
 def _read_json_file(json_path: Path) -> dict:
-    with json_path.open("r", encoding="utf-8") as json_file:
+    with json_path.open("r", encoding="utf-8-sig") as json_file:
         data = json.load(json_file)
     if not isinstance(data, dict):
         raise ValueError(f"JSON root must be an object: {json_path}")
@@ -1099,6 +1215,8 @@ def build_updated_sequence_manifest(
         for shot_row in sequence_rows
     ):
         raise ValueError("Import and review Resolve EDL active values before exporting JSON.")
+    if update_active and not any(row.edl_is_active for row in sequence_rows):
+        raise ValueError("No full shot IDs matched. Check the sequence and edit limits before exporting active states.")
 
     if update_order:
         proposed_orders = [int(shot_row.edl_order) for shot_row in sequence_rows]
@@ -1116,11 +1234,11 @@ def build_updated_sequence_manifest(
     matched_shot_names: set[str] = set()
     for shot_data in shots:
         if not isinstance(shot_data, dict):
-            continue
+            raise ValueError("Invalid shot row in the source manifest.")
         shot_name = _canonical_shot_name(str(shot_data.get("shot_name") or ""))
         shot_row = rows_by_name.get(shot_name)
         if shot_row is None:
-            continue
+            raise ValueError(f"Unexpected shot {shot_name!r}. Refresh the sequence and review the edit again.")
         if shot_name in matched_shot_names:
             raise ValueError(f"Manifest contains duplicate shot row: {shot_name}")
         matched_shot_names.add(shot_name)
@@ -1200,7 +1318,12 @@ def export_edl_updates_to_sequence_manifest(
             f"Sequence manifest does not exist: {resolved_manifest_path}"
         )
 
-    manifest_data = _read_json_file(resolved_manifest_path)
+    raw = resolved_manifest_path.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    if any(row.manifest_digest and row.manifest_digest != digest for row in shot_rows
+           if row.sequence.upper() == sequence_name.upper()):
+        raise ValueError("The Unreal export changed. Refresh Shot Manager and import the XML again.")
+    manifest_data = json.loads(raw.decode("utf-8-sig"))
     updated_manifest = build_updated_sequence_manifest(
         manifest_data,
         shot_rows,
@@ -1271,24 +1394,37 @@ def _shot_rows_from_sequence_manifest(sequence_folder: Path) -> list[ShotRow]:
     if not manifest_path.is_file():
         return []
     try:
-        manifest = _read_json_file(manifest_path)
+        raw = manifest_path.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        manifest = json.loads(raw.decode("utf-8-sig"))
+        if not isinstance(manifest, dict):
+            raise ValueError("Invalid JSON root")
     except (OSError, json.JSONDecodeError, ValueError) as error:
         raise SequenceManifestError(manifest_path) from error
     shots = manifest.get("shots")
     if not isinstance(shots, list):
         raise SequenceManifestError(manifest_path)
     sequence_name = str(manifest.get("sequence_name") or sequence_folder.name).upper()
+    show_name = sequence_folder.parent.parent.name.casefold()
+    if (sequence_name != sequence_folder.name.upper()
+            or str(manifest.get("show_name", show_name)).casefold() != show_name
+            or manifest.get("shot_count", len(shots)) != len(shots)):
+        raise SequenceManifestError(manifest_path)
     shot_rows = []
+    names = set()
     for index, shot_data in enumerate(shots, start=1):
         if not isinstance(shot_data, dict):
-            continue
+            raise SequenceManifestError(manifest_path)
         shot_name = str(shot_data.get("shot_name") or "").strip()
         parsed = _parse_shot_folder_name(shot_name)
-        if parsed is None:
-            continue
+        if (parsed is None or shot_name.upper() in names
+                or str(shot_data.get("show_name", show_name)).casefold() != show_name
+                or str(shot_data.get("sequence_name", sequence_name)).upper() != sequence_name):
+            raise SequenceManifestError(manifest_path)
+        names.add(shot_name.upper())
         shot_sequence, section_number, shot_number = parsed
         if shot_sequence != sequence_name:
-            continue
+            raise SequenceManifestError(manifest_path)
         parsed_order = _coerce_optional_int(shot_data.get("order"))
         order = parsed_order if parsed_order is not None else index
         is_active = _coerce_bool(shot_data.get("is_active", shot_data.get("is_active_value")), default=False)
@@ -1306,6 +1442,7 @@ def _shot_rows_from_sequence_manifest(sequence_folder: Path) -> list[ShotRow]:
                 level_path=str(shot_data.get("level_path") or ""),
                 manifest_path=manifest_path,
                 source="manifest",
+                manifest_digest=digest,
             )
         )
     return sorted(shot_rows, key=lambda row: (row.order, row.sequence.lower(), row.section_number, row.shot_number, row.shot_name.lower()))
@@ -1564,6 +1701,14 @@ class ShotManagerApp:
         self.edl_handle_frame_count_entry.grid(
             row=1, column=1, sticky="w", padx=(0, 12), pady=(8, 0),
         )
+        self.edit_limits_button = ttk.Button(
+            edl_frame, text="Edit In / Out...", command=self._change_edit_limits,
+        )
+        self.edit_limits_button.grid(row=1, column=2, sticky="ew", padx=(0, 8), pady=(8, 0))
+        self.range_review_button = ttk.Button(
+            edl_frame, text="Review ranges", command=self._review_ranges,
+        )
+        self.range_review_button.grid(row=1, column=3, columnspan=2, sticky="w", pady=(8, 0))
 
         actions_frame = ttk.Frame(outer)
         actions_frame.pack(fill="x", pady=(8, 0))
@@ -1612,6 +1757,12 @@ class ShotManagerApp:
         can_export = (
             can_import
             and self.edl_comparison_summary is not None
+            and self.edl_comparison_summary.active_count > 0
+        )
+        self.edit_limits_button.configure(state="normal" if self.edl_import else "disabled")
+        held = sum(bool(row.edl_range_warning) for row in self.current_shot_rows)
+        self.range_review_button.configure(
+            state="normal" if held else "disabled", text=f"Review ranges ({held} kept)",
         )
         self.first_shot_number_entry.configure(
             state="normal" if can_import else "disabled"
@@ -1730,7 +1881,46 @@ class ShotManagerApp:
         self.root.wait_window(dialog)
         return result[0]
 
-    def _import_resolve_edl(self) -> None:
+    def _review_ranges(self) -> None:
+        lines = [f"{row.shot_name}   {row.edl_range_warning}"
+                 for row in self.current_shot_rows if row.edl_range_warning]
+        messagebox.showinfo(
+            "Review frame ranges",
+            "The original Unreal range will be kept for these shots.\n"
+            "Order and active status still follow the edit.\n\n" + "\n".join(lines),
+            parent=self.root,
+        )
+
+    def _choose_edit_limits(self, edit: ResolveEdlImport) -> ResolveEdlImport | None:
+        hint = (
+            "The XML has no Out mark. A long picture gap separates later clips.\n"
+            f"Suggested Out is {edit.edit_out}. Confirm or change it.\n\n"
+            if edit.suggested_out else ""
+        )
+        while True:
+            value = simpledialog.askstring(
+                "Confirm edit range",
+                f"{edit.timeline_name}\n\n{hint}"
+                "Use relative timeline frames. In is included and Out is excluded.\n"
+                f"Enter 0 - {edit.timeline_duration} for the entire timeline.",
+                initialvalue=f"{edit.edit_in} - {edit.edit_out}", parent=self.root,
+            )
+            if value is None:
+                return None
+            match = re.fullmatch(r"\s*(\d+)\s*-\s*(\d+)\s*", value)
+            if match:
+                start, end = map(int, match.groups())
+                if 0 <= start < end <= edit.timeline_duration:
+                    return parse_resolve_edl_xml(
+                        edit.xml_path, timeline_index=edit.timeline_index, edit_limits=(start, end),
+                    )
+            messagebox.showerror("Invalid edit range", f"Use 0 <= In < Out <= {edit.timeline_duration}.")
+
+    def _change_edit_limits(self) -> None:
+        if self.edl_import is not None:
+            self._import_resolve_edl(change_limits=True)
+
+    def _import_resolve_edl(self, *, change_limits: bool = False) -> None:
         sequence_name = self._get_single_selected_sequence()
         if not sequence_name:
             messagebox.showwarning(
@@ -1748,27 +1938,30 @@ class ShotManagerApp:
             )
             return
 
-        selected_xml = filedialog.askopenfilename(
-            title="Import DaVinci Resolve EDL XML",
-            filetypes=(
-                ("DaVinci Resolve XML", "*.xml"),
-                ("All Files", "*.*"),
-            ),
-        )
-        if not selected_xml:
-            return
-
         try:
-            try:
-                imported = parse_resolve_edl_xml(selected_xml)
-            except ResolveTimelineSelectionRequired as selection_needed:
-                timeline_index = self._choose_resolve_xml_timeline(selection_needed.timeline_names)
-                if timeline_index is None:
+            if change_limits:
+                imported = self.edl_import
+            else:
+                selected_xml = filedialog.askopenfilename(
+                    title="Import DaVinci Resolve EDL XML",
+                    filetypes=(("DaVinci Resolve XML", "*.xml"), ("All Files", "*.*")),
+                )
+                if not selected_xml:
                     return
-                imported = parse_resolve_edl_xml(selected_xml, timeline_index=timeline_index)
+                try:
+                    imported = parse_resolve_edl_xml(selected_xml)
+                except ResolveTimelineSelectionRequired as selection_needed:
+                    timeline_index = self._choose_resolve_xml_timeline(selection_needed.timeline_names)
+                    if timeline_index is None:
+                        return
+                    imported = parse_resolve_edl_xml(selected_xml, timeline_index=timeline_index)
+            if change_limits or imported.suggested_out:
+                imported = self._choose_edit_limits(imported)
+                if imported is None:
+                    return
             self.edl_import = imported
             self.edl_source_var.set(
-                f"{self.edl_import.xml_path.name} — {self.edl_import.timeline_name}"
+                f"In {imported.edit_in}   Out {imported.edit_out}   |   {imported.timeline_name}"
             )
             summary = self._rebuild_edl_comparison()
         except Exception as error:
@@ -1796,9 +1989,9 @@ class ShotManagerApp:
             )
         if self.edl_import.covered_shot_names:
             ignored_text += f" Skipped {len(self.edl_import.covered_shot_names)} fully covered shot(s)."
-        if self.edl_import.import_warnings:
-            ignored_text += f" {len(self.edl_import.import_warnings)} unresolved timing warning(s); review before export."
-            messagebox.showwarning("Resolve XML Timing", "\n".join(self.edl_import.import_warnings))
+        held = sum(bool(row.edl_range_warning) for row in self.current_shot_rows)
+        if held:
+            ignored_text += f" Kept {held} uncertain range(s). See Review ranges."
         self._set_status(
             f"Resolve EDL preview for {sequence_name}: "
             f"{summary.active_count} active, {summary.inactive_count} inactive, "
@@ -1821,7 +2014,11 @@ class ShotManagerApp:
             return
 
         try:
+            if self.edl_import.xml_digest != hashlib.sha256(self.edl_import.xml_path.read_bytes()).hexdigest():
+                raise ValueError("The XML changed. Import it again before exporting.")
             summary = self._rebuild_edl_comparison()
+            if not summary.active_count:
+                raise ValueError("No matching full shot IDs. Check the sequence and edit limits.")
         except Exception as error:
             self._set_status(f"Could not validate the EDL proposal: {error}")
             messagebox.showerror("Shot Manager Error", str(error))
@@ -1854,7 +2051,7 @@ class ShotManagerApp:
             "Use EDL active status" if update_active else "Keep original JSON"
         )
         frame_export_text = (
-            "Use EDL Proposed Range"
+            f"Use proposed ranges. Keep {sum(bool(row.edl_range_warning) for row in self.current_shot_rows)} uncertain ranges."
             if update_frame_range
             else "Keep original JSON"
         )
@@ -1863,6 +2060,8 @@ class ShotManagerApp:
             f"Write the reviewed EDL values here?\n\n{output_path}\n\n"
             f"Source manifest (will not be changed):\n{manifest_path}\n\n"
             f"Sequence: {summary.sequence}\n"
+            f"Edit: {self.edl_import.timeline_name}   In {self.edl_import.edit_in}   Out {self.edl_import.edit_out}\n"
+            f"Preview: {summary.active_count} active, {summary.inactive_count} inactive\n"
             f"Shot Order: {order_export_text}\n"
             f"Shot Active: {active_export_text}\n"
             f"Frame Range: {frame_export_text}\n\n"
@@ -1886,12 +2085,7 @@ class ShotManagerApp:
             messagebox.showerror("Shot Manager Error", str(error))
             return
 
-        for shot_row in self.current_shot_rows:
-            if update_order and shot_row.edl_order is not None:
-                shot_row.order = shot_row.edl_order
-            if update_active and shot_row.edl_is_active is not None:
-                shot_row.is_active = shot_row.edl_is_active
-        self._render_shot_rows()
+        # Current columns describe the original Unreal export until refresh.
         self._set_status(
             f"Exported {summary.sequence} sequence JSON to "
             f"{export_result.output_path.name}; source manifest unchanged."
@@ -2038,6 +2232,8 @@ class ShotManagerApp:
         try:
             self.current_shot_rows = find_shot_folders(show_path, selected_sequence)
         except Exception as error:
+            self.current_shot_rows = []
+            self._render_shot_rows()
             self._set_status(f"Error: {error}")
             messagebox.showerror("Shot Manager Error", str(error))
             self._update_edl_control_states()
@@ -2298,6 +2494,9 @@ class ShotManagerApp:
         return "break"
 
     def _toggle_keep_range(self, shot_row: ShotRow) -> None:
+        if shot_row.edl_range_warning:
+            self._set_status(f"{shot_row.shot_name} keeps its Unreal range. {shot_row.edl_range_warning}.")
+            return
         shot_row.keep_range = not shot_row.keep_range
         refresh_edl_proposed_range(shot_row, self.edl_handle_frame_count)
         self._render_shot_rows()
@@ -2388,10 +2587,11 @@ class ShotManagerApp:
                         shot_row.start_frame,
                         shot_row.end_frame,
                     ),
-                    _active_display(shot_row.keep_range),
-                    format_edl_frame_ranges(shot_row.edl_frame_ranges),
+                    _active_display(shot_row.keep_range or bool(shot_row.edl_range_warning)),
+                    shot_row.edl_range_warning or format_edl_frame_ranges(shot_row.edl_frame_ranges),
                     (
-                        format_shot_frame_range(*shot_row.edl_proposed_range)
+                        "Keep original" if shot_row.edl_range_warning
+                        else format_shot_frame_range(*shot_row.edl_proposed_range)
                         if shot_row.edl_proposed_range is not None
                         else EDL_EMPTY_DISPLAY
                     ),

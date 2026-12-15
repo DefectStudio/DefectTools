@@ -5,6 +5,8 @@ import importlib
 import unreal
 
 import shot_order_numbers_clean
+import shot_manager_widget as widget_ui
+import shot_manifest_validation as validation
 
 
 LOG_PREFIX = "[ChangeShotOrderNumber]"
@@ -156,6 +158,24 @@ def run(shot_name, new_shot_order_number, sequences_root_path=None):
         requested_order = _coerce_new_order(new_shot_order_number)
         summary["shot_name"] = clean_shot_name
         summary["requested_order"] = requested_order
+
+        # Update Single Shot already applies active and order together via
+        # set_shot_activeState.run. The final order pin is verification only.
+        # A blank order field is converted to 0 by Blueprint, so never use it
+        # to overwrite a shot or the original JSON after that shared Apply.
+        widget = widget_ui.open_manager()
+        if widget is not None:
+            sequence = validation.sequence_id(clean_shot_name[:3])
+            key = validation.shot_id(clean_shot_name, sequence)
+            row = widget_ui.shot_rows(widget)[key]
+            order_text, _ = widget_ui.read_order_active(row)
+            path = validation.shot_data_path(shot_order_numbers_clean._get_show_name(), sequence, key)
+            _, saved = validation.read_asset_state(unreal.load_asset(path), path)
+            if order_text.strip() and (int(order_text) != requested_order or requested_order != saved):
+                raise ValueError(f"Shot order was not applied for {key}. Check the Apply log.")
+            summary.update(success=True, previous_order=saved, final_order=saved,
+                           applied_order=saved, shot_count=1, unchanged_asset_count=1)
+            return summary
 
         importlib.reload(shot_order_numbers_clean)
         shot_order_numbers_clean._reload_dependencies()

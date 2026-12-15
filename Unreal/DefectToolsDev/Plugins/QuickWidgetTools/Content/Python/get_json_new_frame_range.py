@@ -1,6 +1,7 @@
 """Read one shot's proposed frame range from its updated sequence manifest.
 
-This is a read-only verification helper. It does not modify Unreal assets or JSON.
+Widget calls stage the validated range in the matching UI row for Apply.
+This does not modify Unreal assets or JSON. A root override is read-only.
 
 Blueprint / Execute Python usage:
     import get_json_new_frame_range
@@ -24,13 +25,12 @@ import re
 import unreal
 
 import get_outputFolder
+import get_showname
+import shot_manifest_validation
 
 
 LOG_PREFIX = "[GetJsonNewFrameRange]"
 UPDATED_SEQUENCE_MANIFEST_SUFFIX = "_sequence_shots_manifest_updated.json"
-SHOT_NAME_PATTERN = re.compile(
-    r"^(?P<sequence>[A-Za-z0-9]{3})_(?P<section>\d{3})_(?P<shot>\d{4,})$"
-)
 
 
 def _log(message):
@@ -49,14 +49,8 @@ def _normalize_path(path_value):
 
 
 def _parse_shot_name(shot_name):
-    clean_shot_name = str(shot_name or "").strip().upper()
-    match = SHOT_NAME_PATTERN.fullmatch(clean_shot_name)
-    if not match:
-        raise ValueError(
-            "Invalid shot_name. Expected a name like LOT_000_0125, "
-            f"got {shot_name!r}."
-        )
-    return clean_shot_name, match.group("sequence").upper()
+    sequence = shot_manifest_validation.sequence_id(str(shot_name)[:3])
+    return shot_manifest_validation.shot_id(shot_name, sequence), sequence
 
 
 def _get_sequences_root_path(sequences_root_path=None):
@@ -64,7 +58,7 @@ def _get_sequences_root_path(sequences_root_path=None):
         root_path = _normalize_path(sequences_root_path)
     else:
         importlib.reload(get_outputFolder)
-        root_path = _normalize_path(get_outputFolder.run())
+        root_path = _normalize_path(get_outputFolder.run(sync_output_path=False))
     if not root_path:
         raise RuntimeError(
             "Could not resolve OutputPath from QuickWidgetToolsSettings.ini."
@@ -87,29 +81,16 @@ def _get_manifest_path(sequences_root_path, sequence_name):
     )
 
 
-def _read_manifest(manifest_path, expected_sequence_name):
+def _read_manifest(manifest_path, expected_show_name, expected_sequence_name):
     if not os.path.isfile(manifest_path):
         raise FileNotFoundError(
             f"Updated sequence manifest does not exist: {manifest_path}"
         )
-    with open(manifest_path, "r", encoding="utf-8") as json_file:
+    with open(manifest_path, "r", encoding="utf-8-sig") as json_file:
         manifest_data = json.load(json_file)
-    if not isinstance(manifest_data, dict):
-        raise ValueError(f"JSON root must be an object: {manifest_path}")
-
-    manifest_sequence = str(
-        manifest_data.get("sequence_name") or expected_sequence_name
-    ).strip().upper()
-    if manifest_sequence != expected_sequence_name:
-        raise ValueError(
-            f"Manifest sequence is {manifest_sequence!r}, expected "
-            f"{expected_sequence_name!r}."
-        )
-
-    shots = manifest_data.get("shots")
-    if not isinstance(shots, list):
-        raise ValueError(f"Manifest 'shots' field must be a list: {manifest_path}")
-    return shots
+    return shot_manifest_validation.validate_manifest(
+        manifest_data, expected_show_name, expected_sequence_name, manifest_path
+    )
 
 
 def _coerce_frame(value, field_name, shot_name):
@@ -117,49 +98,54 @@ def _coerce_frame(value, field_name, shot_name):
         raise ValueError(
             f"Invalid {field_name} for shot '{shot_name}': expected int, got bool."
         )
-    try:
-        return int(str(value).strip())
-    except Exception:
+    text = str(value).strip()
+    if not re.fullmatch(r"[+-]?[0-9]+", text):
         raise ValueError(
             f"Invalid {field_name} for shot '{shot_name}': {value!r}"
         )
+    return int(text)
 
 
 def _find_shot_frame_range(shots, expected_shot_name):
-    matching_rows = []
+    # The widget queries one row at a time. Validate every range before
+    # releasing even the first one, so a bad later row cannot cause a partial import.
+    result = None
     for shot_data in shots:
-        if not isinstance(shot_data, dict):
-            continue
-        row_shot_name = str(shot_data.get("shot_name") or "").strip().upper()
+        row_shot_name = shot_data["shot_name"].strip().upper()
+        start = _coerce_frame(shot_data.get("start_frame"), "start_frame", row_shot_name)
+        end = _coerce_frame(shot_data.get("end_frame"), "end_frame", row_shot_name)
+        if end < start or (start, end) == (-1, -1):
+            raise ValueError(f"Invalid range for shot '{row_shot_name}': {start}-{end}.")
         if row_shot_name == expected_shot_name:
-            matching_rows.append(shot_data)
+            result = start, end
 
-    if not matching_rows:
+    if result is None:
         raise LookupError(
             f"Shot '{expected_shot_name}' was not found in the updated manifest."
         )
-    if len(matching_rows) > 1:
-        raise ValueError(
-            f"Shot '{expected_shot_name}' appears more than once in the updated manifest."
-        )
+    return result
 
-    shot_data = matching_rows[0]
-    new_start_frame = _coerce_frame(
-        shot_data.get("start_frame"),
-        "start_frame",
-        expected_shot_name,
-    )
-    new_end_frame = _coerce_frame(
-        shot_data.get("end_frame"),
-        "end_frame",
-        expected_shot_name,
-    )
-    if new_end_frame < new_start_frame:
-        raise ValueError(
-            f"Shot '{expected_shot_name}' has end_frame {new_end_frame} before "
-            f"start_frame {new_start_frame}."
-        )
-    return new_start_frame, new_end_frame
+
+def _current_range(active_show, sequence_name, shot_name, use_widget):
+    # The BP always copies the output pins to the row, even on failure.
+    # Preserve staged edits first. Only use the exact shot asset as a fallback.
+    if use_widget:
+        try:
+            import shot_manager_widget
+
+            manager = shot_manager_widget.open_manager()
+            if manager is not None:
+                row = shot_manager_widget.shot_rows(manager).get(shot_name)
+                if row is not None:
+                    return shot_manager_widget.read_frame_range(row)
+        except Exception as exc:
+            _log_error(f"Staged range unavailable: {exc}")
+    if active_show:
+        import set_frame_range
+
+        importlib.reload(set_frame_range)
+        return set_frame_range.read_current_range(active_show, sequence_name, shot_name)
+    return None
 
 
 def run(shot_name, sequences_root_path=None):
@@ -171,7 +157,8 @@ def run(shot_name, sequences_root_path=None):
 
     Returns:
         dict: On success, new_start_frame and new_end_frame are integers.
-        On failure, they are -1 and error contains a readable explanation.
+        On failure the widget retains its current row range if available,
+        then falls back to the matching asset or -1/-1. Check success first.
     """
     result = {
         "success": False,
@@ -183,20 +170,31 @@ def run(shot_name, sequences_root_path=None):
         "error": "",
     }
 
+    active_show = ""
     try:
         clean_shot_name, sequence_name = _parse_shot_name(shot_name)
         result["shot_name"] = clean_shot_name
         result["sequence_name"] = sequence_name
 
+        active_show = get_showname.run()
+        if not active_show:
+            raise RuntimeError("Could not identify the active Unreal show.")
         root_path = _get_sequences_root_path(sequences_root_path)
         manifest_path = _get_manifest_path(root_path, sequence_name)
         result["manifest_path"] = manifest_path
 
-        shots = _read_manifest(manifest_path, sequence_name)
+        shots = _read_manifest(manifest_path, active_show, sequence_name)
         new_start_frame, new_end_frame = _find_shot_frame_range(
             shots,
             clean_shot_name,
         )
+        if sequences_root_path is None:
+            import shot_manager_widget
+
+            shot_manager_widget.sync_frame_range(
+                clean_shot_name, new_start_frame, new_end_frame,
+                (row["shot_name"] for row in shots),
+            )
         result["new_start_frame"] = new_start_frame
         result["new_end_frame"] = new_end_frame
         result["success"] = True
@@ -209,6 +207,16 @@ def run(shot_name, sequences_root_path=None):
     except Exception as exc:
         result["error"] = str(exc)
         _log_error(str(exc))
+        if result["shot_name"]:
+            try:
+                current = _current_range(
+                    active_show, sequence_name, clean_shot_name, sequences_root_path is None
+                )
+                if current is not None:
+                    result["new_start_frame"], result["new_end_frame"] = current
+                    _log(f"Keeping current {clean_shot_name} range: {current}")
+            except Exception as fallback_error:
+                _log_error(f"Current range unavailable: {fallback_error}")
         return result
 
 

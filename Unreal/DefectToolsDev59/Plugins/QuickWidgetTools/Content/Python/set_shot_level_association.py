@@ -1,5 +1,7 @@
 import unreal
 
+import shot_manifest_validation as validation
+
 
 _LOG_PREFIX = "[SetShotLevelAssociation]"
 _PATH_STRING_PROPERTY_NAME = "AssociatedLevelPathString"
@@ -11,25 +13,6 @@ def _log(message):
 
 def _log_error(message):
     unreal.log_error(f"{_LOG_PREFIX} {message}")
-
-
-def _sanitize_show_name(show_name):
-    cleaned = "".join(ch for ch in str(show_name or "").strip().strip("/") if ch.isalnum())
-    if cleaned.startswith("_"):
-        cleaned = cleaned[1:]
-    return cleaned
-
-
-def _sanitize_sequence_name(sequence_name):
-    return "".join(
-        ch for ch in str(sequence_name or "").strip().strip("/") if ch.isalnum() or ch == "_"
-    )
-
-
-def _sanitize_shot_name(shot_name):
-    return "".join(
-        ch for ch in str(shot_name or "").strip().strip("/") if ch.isalnum() or ch == "_"
-    )
 
 
 def _clean_path_text(path_value):
@@ -89,38 +72,6 @@ def _load_data_asset(data_asset_object_path):
     return unreal.load_asset(data_asset_object_path)
 
 
-def _find_fallback_data_asset_in_folder(shot_folder_path, shot_name):
-    if not unreal.EditorAssetLibrary.does_directory_exist(shot_folder_path):
-        return None
-
-    asset_paths = unreal.EditorAssetLibrary.list_assets(
-        shot_folder_path,
-        recursive=False,
-        include_folder=False,
-    )
-
-    preferred_name = f"{shot_name}_Data"
-    exact_match_path = ""
-    fallback_candidate_path = ""
-
-    for asset_path in asset_paths:
-        leaf = asset_path.rsplit("/", 1)[-1]
-        asset_name = leaf.split(".", 1)[0]
-
-        if asset_name == preferred_name:
-            exact_match_path = asset_path
-            break
-
-        if asset_name.endswith("_Data") and not fallback_candidate_path:
-            fallback_candidate_path = asset_path
-
-    selected_path = exact_match_path or fallback_candidate_path
-    if not selected_path:
-        return None
-
-    return unreal.load_asset(selected_path)
-
-
 def _get_current_path_string_value(shot_data_asset):
     try:
         value = shot_data_asset.get_editor_property(_PATH_STRING_PROPERTY_NAME)
@@ -150,9 +101,9 @@ def run(show_name, sequence_name, shot_name, level_path):
     )
 
     try:
-        clean_show_name = _sanitize_show_name(show_name)
-        clean_sequence_name = _sanitize_sequence_name(sequence_name)
-        clean_shot_name = _sanitize_shot_name(shot_name)
+        clean_show_name = validation.show_id(show_name)
+        clean_sequence_name = validation.sequence_id(sequence_name)
+        clean_shot_name = validation.shot_id(shot_name, clean_sequence_name)
         clean_level_package_path = _to_package_path(level_path)
 
         _log(
@@ -180,16 +131,8 @@ def run(show_name, sequence_name, shot_name, level_path):
         _log(f"Resolved data asset path: {expected_data_asset_path}")
 
         shot_data_asset = _load_data_asset(expected_data_asset_path)
-        if not shot_data_asset:
-            _log("Direct data asset load failed. Trying fallback search in shot folder.")
-            shot_data_asset = _find_fallback_data_asset_in_folder(
-                shot_folder_path,
-                clean_shot_name,
-            )
-
-        if not shot_data_asset:
-            _log_error("Failed to load shot data asset from expected path or fallback search.")
-            _log("Final return value: False")
+        if not shot_data_asset or str(shot_data_asset.get_path_name()).casefold() != expected_data_asset_path.casefold():
+            _log_error(f"Missing or redirected shot data at {expected_data_asset_path}.")
             return False
 
         current_path_string = _get_current_path_string_value(shot_data_asset)

@@ -1,6 +1,8 @@
 import re
 import unreal
 
+import shot_manifest_validation as validation
+
 LOG_PREFIX = "[SetFrameRange]"
 
 
@@ -14,23 +16,6 @@ def _log_warning(message):
 
 def _log_error(message):
     unreal.log_error(f"{LOG_PREFIX} {message}")
-
-
-def _sanitize_name(raw_value, label):
-    if raw_value is None:
-        return "", f"{label} is missing."
-
-    raw_text = str(raw_value)
-    text = raw_text.strip()
-    if not text:
-        return "", f"{label} is empty."
-
-    cleaned = re.sub(r"\s+", "", text)
-    cleaned = re.sub(r"[^A-Za-z0-9_\-]", "", cleaned)
-    if not cleaned:
-        return "", f"{label} became empty after sanitization. raw='{raw_text}'"
-
-    return cleaned, None
 
 
 def _parse_frame_number(raw_value, label):
@@ -120,6 +105,9 @@ def _load_level_sequence(asset_path, label):
     if not isinstance(asset, unreal.LevelSequence):
         _log_error(f"{label} is not a LevelSequence: {asset_path}")
         return None
+    if _asset_key(asset).split(".", 1)[0].casefold() != asset_path.split(".", 1)[0].casefold():
+        _log_error(f"Refusing redirected {label}: {asset_path} -> {_asset_key(asset)}")
+        return None
 
     return asset
 
@@ -146,15 +134,6 @@ def _to_exclusive_end_frame(inclusive_end_frame):
     return inclusive_end_frame + 1
 
 
-def _unlock_range(sequence, label):
-    try:
-        if sequence.is_playback_range_locked():
-            sequence.set_playback_range_locked(False)
-            _log(f"Unlocked playback range: {label}")
-    except Exception as exc:
-        _log_warning(f"Playback lock check skipped for {label}: {exc}")
-
-
 def _set_playback_range(sequence, label, start_frame, inclusive_end_frame):
     exclusive_end_frame = _to_exclusive_end_frame(inclusive_end_frame)
     current_start, current_end = _get_playback_range(sequence)
@@ -165,10 +144,27 @@ def _set_playback_range(sequence, label, start_frame, inclusive_end_frame):
         )
         return False
 
-    _unlock_range(sequence, label)
-    sequence.set_playback_start(start_frame)
-    sequence.set_playback_end(exclusive_end_frame)
+    locked = getattr(sequence, "is_playback_range_locked", lambda: False)()
+    if locked:
+        sequence.set_playback_range_locked(False)
+    try:
+        # Unreal applies each endpoint separately. Keep the intermediate
+        # interval non-empty when a new range lies after the current one.
+        if start_frame >= current_end:
+            sequence.set_playback_end(exclusive_end_frame)
+            sequence.set_playback_start(start_frame)
+        else:
+            sequence.set_playback_start(start_frame)
+            sequence.set_playback_end(exclusive_end_frame)
+    finally:
+        if locked:
+            sequence.set_playback_range_locked(True)
     new_start, new_end = _get_playback_range(sequence)
+    if (new_start, new_end) != (start_frame, exclusive_end_frame):
+        raise RuntimeError(
+            f"{label} playback read back as {new_start}->{new_end}, "
+            f"expected {start_frame}->{exclusive_end_frame} (exclusive end)."
+        )
     _log(f"Playback updated: {label} {current_start}->{current_end} became {new_start}->{new_end}")
     return True
 
@@ -304,7 +300,15 @@ def _master_subsections(master_sequence):
     return _subsections(master_sequence)
 
 
-def _collect_sequence_graph(root_sequences):
+def _is_local_child(sequence, shot_folder):
+    """A referenced asset may be a shared sequence or another shot's master."""
+    if not sequence:
+        return False
+    path = _asset_key(sequence).casefold()
+    return path.startswith(shot_folder.casefold() + "/")
+
+
+def _collect_sequence_graph(root_sequences, shot_folder):
     sequences = []
     seen = set()
 
@@ -317,14 +321,57 @@ def _collect_sequence_graph(root_sequences):
 
         for section in _subsections(sequence):
             child = _get_subsequence_from_section(section)
-            if child:
+            if _is_local_child(child, shot_folder):
                 visit(child)
+            elif child:
+                _log_warning(f"Skipping external sequence: {_asset_key(child)}")
 
     for root_sequence in root_sequences:
         if root_sequence:
             visit(root_sequence)
 
     return sequences
+
+
+def _follows_parent_playback(parent, section, child):
+    """Only move child playback when its outer section follows it one-to-one."""
+    try:
+        if not section.has_start_frame() or not section.has_end_frame():
+            return False
+        section_range = int(section.get_start_frame()), int(section.get_end_frame())
+        if section_range != _get_playback_range(parent) or section_range != _get_playback_range(child):
+            return False
+        outer, inner = parent.get_display_rate(), child.get_display_rate()
+        if outer.numerator * inner.denominator != inner.numerator * outer.denominator:
+            return False
+        params = section.get_editor_property("parameters")
+        rate = params.time_scale
+        if not isinstance(rate, (int, float)):
+            # UE 5.8 stores a TimeWarp variant. Non-constant warps do not
+            # provide a fixed rate and must never be flattened to 1x.
+            rate = unreal.MovieSceneTimeWarpExtensions.break_time_warp(rate)
+        return (
+            rate == 1.0 and not params.can_loop
+            and _frame_number_to_int(params.start_frame_offset) == 0
+            and _frame_number_to_int(params.end_frame_offset) == 0
+            and _frame_number_to_int(params.first_loop_start_frame_offset) == 0
+        )
+    except Exception as exc:
+        _log_warning(f"Unable to verify {_name(section)} timing. Preserving it: {exc}")
+        return False
+
+
+def _protected_children(sequences, shot_folder):
+    # Changing a child's playback start also changes which source frame is
+    # evaluated by sections referring to it. Check every use before editing.
+    protected = []
+    for parent in sequences:
+        for section in _subsections(parent):
+            child = _get_subsequence_from_section(section)
+            if _is_local_child(child, shot_folder) and not _follows_parent_playback(parent, section, child):
+                _log(f"Preserving authored subsection timing and descendants: {_asset_key(child)}")
+                protected.append(child)
+    return {_asset_key(child) for child in _collect_sequence_graph(protected, shot_folder)}
 
 
 def _load_extra_children(subsequence_paths, render_pass_paths, known_children):
@@ -344,45 +391,58 @@ def _load_extra_children(subsequence_paths, render_pass_paths, known_children):
     return extras
 
 
-def _set_section_range(section, label, start_frame, end_frame):
+def _set_section_range(section, label, start_frame, end_frame, previous_range=None):
     try:
+        if previous_range is not None and (
+            not section.has_start_frame() or not section.has_end_frame()
+        ):
+            return False
         current_start = int(section.get_start_frame())
         current_end = int(section.get_end_frame())
     except Exception:
+        if previous_range is not None:
+            return False
         current_start = None
         current_end = None
+
+    if previous_range is not None and (current_start, current_end) != previous_range:
+        # Preserve authored trims and interior cuts. A section at the outer
+        # edge can follow a playback extension without moving the cut.
+        old_start, old_end = previous_range
+        start_frame = min(start_frame, current_start) if current_start == old_start else current_start
+        end_frame = max(end_frame, current_end) if current_end == old_end else current_end
 
     if current_start == start_frame and current_end == end_frame:
         return False
 
     section.set_range(start_frame, end_frame)
+    if previous_range is not None and (
+        int(section.get_start_frame()), int(section.get_end_frame())
+    ) != (start_frame, end_frame):
+        raise RuntimeError(f"{label} {_name(section)} did not retain its new range.")
     _log(f"Section range updated: {label} {_name(section)} {current_start}->{current_end} became {start_frame}->{end_frame}")
     return True
 
 
-def _sync_subsections(sequence, start_frame, end_frame):
+def _sync_subsections(sequence, start_frame, end_frame, shot_folder, previous_range, protected):
     checked = 0
     updated = 0
-    zeroed = 0
     for section in _subsections(sequence):
+        child = _get_subsequence_from_section(section)
+        if not _is_local_child(child, shot_folder) or _asset_key(child) in protected:
+            continue
         checked += 1
-        try:
-            if _set_section_range(section, "SubSection", start_frame, end_frame):
-                updated += 1
-            if _zero_subsection_offsets(section):
-                zeroed += 1
-        except Exception as exc:
-            _log_warning(
-                f"Failed to update subsection {_name(section)} in {_name(sequence)}: {exc}"
-            )
+        # Range import must not reset authored offsets, looping or time scale.
+        if _set_section_range(section, "SubSection", start_frame, end_frame, previous_range):
+            updated += 1
     _log(
         f"Subsections checked in {_name(sequence)}: checked={checked}, "
-        f"ranges_updated={updated}, offsets_zeroed={zeroed}"
+        f"ranges_updated={updated}"
     )
-    return updated + zeroed > 0
+    return updated > 0
 
 
-def _extend_track_sections(sequence, track_type, label, start_frame, end_frame):
+def _extend_track_sections(sequence, track_type, label, start_frame, end_frame, previous_range=None):
     changed = False
     tracks = _find_tracks(sequence, track_type)
     for track in tracks:
@@ -392,29 +452,24 @@ def _extend_track_sections(sequence, track_type, label, start_frame, end_frame):
             continue
         for section in sections:
             try:
-                if _set_section_range(section, label, start_frame, end_frame):
+                if _set_section_range(section, label, start_frame, end_frame, previous_range):
                     changed = True
             except Exception as exc:
+                if previous_range is not None:
+                    raise
                 _log_warning(f"Failed to update {label} section {_name(section)} in {_name(sequence)}: {exc}")
     _log(f"{label} tracks checked in {_name(sequence)}: {len(tracks)}")
     return changed
 
 
-def _extend_safe_child_sections(sequence, start_frame, end_frame):
+def _extend_safe_child_sections(sequence, start_frame, end_frame, previous_range):
     changed = False
-
-    try:
-        if _extend_track_sections(sequence, unreal.MovieSceneLevelVisibilityTrack, "LevelVisibility", start_frame, end_frame):
+    for track_type, label in (
+        (unreal.MovieSceneLevelVisibilityTrack, "LevelVisibility"),
+        (unreal.MovieSceneCameraCutTrack, "CameraCut"),
+    ):
+        if _extend_track_sections(sequence, track_type, label, start_frame, end_frame, previous_range):
             changed = True
-    except Exception as exc:
-        _log_warning(f"LevelVisibility update skipped for {_name(sequence)}: {exc}")
-
-    try:
-        if _extend_track_sections(sequence, unreal.MovieSceneCameraCutTrack, "CameraCut", start_frame, end_frame):
-            changed = True
-    except Exception as exc:
-        _log_warning(f"CameraCut update skipped for {_name(sequence)}: {exc}")
-
     return changed
 
 
@@ -429,62 +484,26 @@ def _save_if_changed(asset, changed, label):
     return True
 
 
-def _extract_asset_name(asset_path):
-    leaf = str(asset_path).rstrip("/").rsplit("/", 1)[-1]
-    return leaf.split(".", 1)[0]
-
-
-def _build_expected_data_asset_path(shot_folder_path, shot_name):
-    data_asset_name = f"{shot_name}_Data"
-    package_path = _join_game_path(shot_folder_path, data_asset_name)
-    return f"{package_path}.{data_asset_name}"
-
-
-def _find_fallback_data_asset_in_shot_folder(shot_folder_path, shot_name):
-    if not unreal.EditorAssetLibrary.does_directory_exist(shot_folder_path):
-        _log_error(f"Shot data asset folder does not exist: {shot_folder_path}")
-        return None, ""
-
-    try:
-        asset_paths = unreal.EditorAssetLibrary.list_assets(
-            shot_folder_path, recursive=False, include_folder=False
-        )
-    except Exception as exc:
-        _log_error(f"Failed to list shot data asset folder '{shot_folder_path}': {exc}")
-        return None, ""
-
-    preferred_name = f"{shot_name}_Data"
-    fallback_candidate_path = ""
-    for asset_path in asset_paths:
-        asset_name = _extract_asset_name(asset_path)
-        if asset_name == preferred_name:
-            fallback_candidate_path = asset_path
-            break
-        if asset_name.endswith("_Data") and not fallback_candidate_path:
-            fallback_candidate_path = asset_path
-
-    if not fallback_candidate_path:
-        _log_error(f"No *_Data asset candidate found in shot folder: {shot_folder_path}")
-        return None, ""
-
-    loaded = unreal.load_asset(fallback_candidate_path)
-    if not loaded:
-        _log_error(f"Fallback shot data asset failed to load: {fallback_candidate_path}")
-        return None, ""
-
-    _log(f"Loaded fallback shot data asset: {fallback_candidate_path}")
-    return loaded, fallback_candidate_path
-
-
 def _load_shot_data_asset(shot_folder_path, shot_name):
-    expected_path = _build_expected_data_asset_path(shot_folder_path, shot_name)
-    if unreal.EditorAssetLibrary.does_asset_exist(expected_path):
-        loaded = unreal.load_asset(expected_path)
-        if loaded:
-            _log(f"Loaded expected shot data asset: {expected_path}")
-            return loaded, expected_path
-        _log_error(f"Expected shot data asset exists but failed to load: {expected_path}")
-    return _find_fallback_data_asset_in_shot_folder(shot_folder_path, shot_name)
+    data_name = f"{shot_name}_Data"
+    expected_path = f"{shot_folder_path}/{data_name}.{data_name}"
+    if not unreal.EditorAssetLibrary.does_asset_exist(expected_path):
+        _log_error(f"Missing exact shot data asset: {expected_path}")
+        return None, ""
+    loaded = unreal.load_asset(expected_path)
+    if not loaded or _asset_key(loaded).casefold() != expected_path.casefold():
+        _log_error(f"Failed to resolve exact shot data asset: {expected_path}")
+        return None, ""
+    return loaded, expected_path
+
+
+def read_current_range(show_name, sequence_name, shot_name):
+    """Read the current inclusive range for the exact row on failed previews."""
+    sequence = validation.sequence_id(sequence_name)
+    shot = validation.shot_id(shot_name, sequence)
+    paths = _resolve_paths(validation.show_id(show_name), sequence, shot)
+    asset, path = _load_shot_data_asset(paths["shot_folder"], shot)
+    return _get_shot_data_asset_frame_range(asset, path) if asset else None
 
 
 def _set_int_property(asset, property_name, value, asset_path):
@@ -576,6 +595,10 @@ def _update_shot_data_asset_frame_range(
         )
         return True
 
+    if _get_shot_data_asset_frame_range(asset, asset_path) != (start_frame, end_frame):
+        _log_error(f"Shot data asset range did not match after update: {asset_path}")
+        return False
+
     if not unreal.EditorAssetLibrary.save_loaded_asset(asset):
         _log_error(f"Failed to save shot data asset: {asset_path}")
         return False
@@ -593,20 +616,13 @@ def _refresh_sequencer():
 
 def run(show_name, sequence_name, shot_name, start_frame, end_frame):
     """Set shot frame range without moving artist content in child sequences."""
-    clean_show_name, err = _sanitize_name(show_name, "show_name")
-    if err:
-        _log_error(err)
+    try:
+        clean_show_name = validation.show_id(show_name)
+        clean_sequence_name = validation.sequence_id(sequence_name)
+        clean_shot_name = validation.shot_id(shot_name, clean_sequence_name)
+    except ValueError as exc:
+        _log_error(str(exc))
         return False
-    clean_sequence_name, err = _sanitize_name(sequence_name, "sequence_name")
-    if err:
-        _log_error(err)
-        return False
-    clean_shot_name, err = _sanitize_name(shot_name, "shot_name")
-    if err:
-        _log_error(err)
-        return False
-    if clean_show_name.startswith("_"):
-        clean_show_name = clean_show_name[1:]
 
     clean_start, err = _parse_frame_number(start_frame, "start_frame")
     if err:
@@ -615,6 +631,9 @@ def run(show_name, sequence_name, shot_name, start_frame, end_frame):
     clean_end, err = _parse_frame_number(end_frame, "end_frame")
     if err:
         _log_error(err)
+        return False
+    if (clean_start, clean_end) == (-1, -1):
+        _log_error("Refusing -1/-1 from a failed JSON frame lookup.")
         return False
     if clean_end < clean_start:
         _log_error(f"end_frame is less than start_frame: {clean_start}->{clean_end}")
@@ -635,32 +654,36 @@ def run(show_name, sequence_name, shot_name, start_frame, end_frame):
     if stored_frame_range is None:
         return False
 
-    if stored_frame_range == (clean_start, clean_end):
-        _log(
-            f"Shot data asset already matches {clean_start}->{clean_end}; "
-            "checking sequence assets for drift"
-        )
-
     master = _load_level_sequence(paths["master_sequence_path"], "Master sequence")
     if not master:
         return False
 
     old_master_start, old_master_end = _get_playback_range(master)
+    if (
+        stored_frame_range == (clean_start, clean_end)
+        and (old_master_start, old_master_end) == (clean_start, exclusive_end)
+    ):
+        _log(f"{clean_shot_name} already matches. Leaving all children untouched.")
+        return True
+
     _log(f"Master old range: {old_master_start}->{old_master_end}")
     _log(f"Requested range: {clean_start}->{clean_end}")
 
     subsequence_paths = _list_level_sequences_in_folder(paths["subsequences_folder"])
     render_pass_paths = _list_level_sequences_in_folder(paths["render_passes_folder"])
 
-    master_graph = _collect_sequence_graph([master])
+    shot_folder = paths["shot_folder"]
+    master_graph = _collect_sequence_graph([master], shot_folder)
     referenced_children = master_graph[1:]
     folder_children = _load_extra_children(
         subsequence_paths, render_pass_paths, referenced_children
     )
-    all_sequences = _collect_sequence_graph([master] + folder_children)
+    all_sequences = _collect_sequence_graph([master] + folder_children, shot_folder)
+    protected = _protected_children(all_sequences, shot_folder)
     master_key = _asset_key(master)
     children = [
-        sequence for sequence in all_sequences if _asset_key(sequence) != master_key
+        sequence for sequence in all_sequences
+        if _asset_key(sequence) != master_key and _asset_key(sequence) not in protected
     ]
 
     _log(f"Referenced child assets: {len(referenced_children)}")
@@ -675,11 +698,12 @@ def run(show_name, sequence_name, shot_name, start_frame, end_frame):
         label = _asset_key(child)
         changed = False
         try:
+            previous_range = _get_playback_range(child)
             if _set_playback_range(child, label, clean_start, clean_end):
                 changed = True
-            if _extend_safe_child_sections(child, clean_start, exclusive_end):
+            if _extend_safe_child_sections(child, clean_start, exclusive_end, previous_range):
                 changed = True
-            if _sync_subsections(child, clean_start, exclusive_end):
+            if _sync_subsections(child, clean_start, exclusive_end, shot_folder, previous_range, protected):
                 changed = True
         except Exception as exc:
             _log_error(f"Failed updating child {label}: {exc}")
@@ -702,7 +726,10 @@ def run(show_name, sequence_name, shot_name, start_frame, end_frame):
     try:
         if _set_playback_range(master, paths["master_sequence_path"], clean_start, clean_end):
             master_changed = True
-        if _sync_subsections(master, clean_start, exclusive_end):
+        if _sync_subsections(
+            master, clean_start, exclusive_end, shot_folder,
+            (old_master_start, old_master_end), protected,
+        ):
             master_changed = True
     except Exception as exc:
         _log_error(f"Failed updating master: {exc}")

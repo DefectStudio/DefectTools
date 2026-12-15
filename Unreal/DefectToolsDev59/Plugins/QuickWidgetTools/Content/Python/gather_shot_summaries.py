@@ -1,6 +1,8 @@
 import re
 import unreal
 
+import gather_all_shots_and_frame_ranges as gather
+
 
 LOG_PREFIX = "[GatherShotSummaries]"
 
@@ -85,11 +87,11 @@ def _load_data_asset_for_shot(shot_folder_path, shot_name):
     expected_data_asset_path = _build_expected_data_asset_path(shot_folder_path, shot_name)
 
     if not unreal.EditorAssetLibrary.does_asset_exist(expected_data_asset_path):
-        _log_error(f"Shot data asset does not exist for '{shot_name}': {expected_data_asset_path}")
+        unreal.log_warning(f"{LOG_PREFIX} Skipping unpaired shot {shot_name}. Missing {expected_data_asset_path}.")
         return None
 
     loaded = unreal.load_asset(expected_data_asset_path)
-    if not loaded:
+    if not loaded or str(loaded.get_path_name()).casefold() != expected_data_asset_path.casefold():
         _log_error(f"Failed to load shot data asset for '{shot_name}': {expected_data_asset_path}")
         return None
 
@@ -252,6 +254,9 @@ def run(show_name, selected_sequence):
             continue
 
         if parsed["sequence_prefix"].upper() != sanitized_selected_sequence:
+            continue
+
+        if not gather._is_level_sequence_asset_path(asset_path, asset_name):
             continue
 
         summary = _get_cached_shot_summary_for_shot(target_folder, asset_name)
