@@ -1,0 +1,14 @@
+{
+  "Classes": [
+    "QuickWidgetToolsFXWidget",
+    "QuickWidgetToolsHDRILibrary",
+    "QuickWidgetToolsNiagaraLibrary",
+    "QuickWidgetToolsNotificationLibrary",
+    "QuickWidgetToolsRenderFarmViewerLibrary",
+    "QuickWidgetToolsSequenceRetimerLibrary"
+  ],
+  "Structs": [],
+  "Enums": [],
+  "Delegates": [],
+  "ScriptNames": {}
+}

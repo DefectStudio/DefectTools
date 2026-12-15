@@ -1,0 +1,55 @@
+{
+  "BuildId": "61469031",
+  "Modules": {
+    "CloudGeneratorTools": {
+      "Classes": [
+        "CloudGeneratorActor",
+        "CloudGuideActor",
+        "CloudGuideShapeComponent",
+        "CloudRecipePreset",
+        "LowFogGeneratorActor",
+        "UltraDynamicSkyOnlyClouds"
+      ],
+      "Structs": [
+        "CloudGuideRecipe",
+        "CloudRecipe",
+        "UDSOnlyCloudLayer"
+      ],
+      "Enums": [
+        "ECloudBillowStyle",
+        "ECloudGuideOperation",
+        "ECloudGuideShape",
+        "ECloudNoiseLayout",
+        "ECloudPreviewQuality",
+        "ECloudStyle"
+      ],
+      "Delegates": [],
+      "ScriptNames": {}
+    },
+    "OnlyCloudsEditor": {
+      "Classes": [
+        "OnlyCloudsEditorLibrary"
+      ],
+      "Structs": [
+        "OnlyCloudsEditorActionResult"
+      ],
+      "Enums": [],
+      "Delegates": [],
+      "ScriptNames": {}
+    },
+    "QuickWidgetTools": {
+      "Classes": [
+        "QuickWidgetToolsFXWidget",
+        "QuickWidgetToolsHDRILibrary",
+        "QuickWidgetToolsNiagaraLibrary",
+        "QuickWidgetToolsNotificationLibrary",
+        "QuickWidgetToolsRenderFarmViewerLibrary",
+        "QuickWidgetToolsSequenceRetimerLibrary"
+      ],
+      "Structs": [],
+      "Enums": [],
+      "Delegates": [],
+      "ScriptNames": {}
+    }
+  }
+}

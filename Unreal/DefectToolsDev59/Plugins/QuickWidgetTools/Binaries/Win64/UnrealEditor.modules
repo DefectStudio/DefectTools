@@ -1,0 +1,9 @@
+{
+	"BuildId": "61469031",
+	"Modules": 
+	{
+		"CloudGeneratorTools": "UnrealEditor-CloudGeneratorTools.dll",
+		"OnlyCloudsEditor": "UnrealEditor-OnlyCloudsEditor.dll",
+		"QuickWidgetTools": "UnrealEditor-QuickWidgetTools.dll"
+	}
+}

@@ -1,0 +1,25 @@
+{
+  "Classes": [
+    "CloudGeneratorActor",
+    "CloudGuideActor",
+    "CloudGuideShapeComponent",
+    "CloudRecipePreset",
+    "LowFogGeneratorActor",
+    "UltraDynamicSkyOnlyClouds"
+  ],
+  "Structs": [
+    "CloudGuideRecipe",
+    "CloudRecipe",
+    "UDSOnlyCloudLayer"
+  ],
+  "Enums": [
+    "ECloudBillowStyle",
+    "ECloudGuideOperation",
+    "ECloudGuideShape",
+    "ECloudNoiseLayout",
+    "ECloudPreviewQuality",
+    "ECloudStyle"
+  ],
+  "Delegates": [],
+  "ScriptNames": {}
+}

@@ -1,0 +1,11 @@
+{
+  "Classes": [
+    "OnlyCloudsEditorLibrary"
+  ],
+  "Structs": [
+    "OnlyCloudsEditorActionResult"
+  ],
+  "Enums": [],
+  "Delegates": [],
+  "ScriptNames": {}
+}
