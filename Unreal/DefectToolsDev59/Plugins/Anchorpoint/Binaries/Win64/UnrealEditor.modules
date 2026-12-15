@@ -1,0 +1,9 @@
+{
+	"BuildId": "61469031",
+	"Modules": 
+	{
+		"Anchorpoint": "UnrealEditor-Anchorpoint.dll",
+		"AnchorpointCli": "UnrealEditor-AnchorpointCli.dll",
+		"AnchorpointHacks": "UnrealEditor-AnchorpointHacks.dll"
+	}
+}

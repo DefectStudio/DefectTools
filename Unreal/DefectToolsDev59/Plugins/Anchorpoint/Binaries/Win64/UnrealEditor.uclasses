@@ -1,0 +1,31 @@
+{
+  "BuildId": "61469031",
+  "Modules": {
+    "Anchorpoint": {
+      "Classes": [],
+      "Structs": [],
+      "Enums": [],
+      "Delegates": [],
+      "ScriptNames": {}
+    },
+    "AnchorpointCli": {
+      "Classes": [
+        "AnchorpointCliConnectSubsystem"
+      ],
+      "Structs": [
+        "AnchorpointCliConnectResponse",
+        "AnchorpointConnectMessage"
+      ],
+      "Enums": [],
+      "Delegates": [],
+      "ScriptNames": {}
+    },
+    "AnchorpointHacks": {
+      "Classes": [],
+      "Structs": [],
+      "Enums": [],
+      "Delegates": [],
+      "ScriptNames": {}
+    }
+  }
+}
