@@ -1,10 +1,14 @@
 import importlib
 import os
 from datetime import datetime
+from pathlib import Path
 
 import unreal
 
 import build_active_beauty_mp4_dump as active_beauty
+import get_sequences
+import qwt_nightly_gather as receipt
+import shot_manifest_validation as validation
 
 # Reload the source helper module so Execute Python Script picks up edits
 # without requiring an Unreal restart.
@@ -12,7 +16,6 @@ importlib.reload(active_beauty)
 
 
 LOG_PREFIX = "[GatherShowActiveBeautyMp4s]"
-SHOT_ORDER_PROPERTY = "ShotOrderNumber"
 SUPPORTED_EXTENSION_TYPES = {"mp4", "mov"}
 EXCLUDED_SEQUENCE_NAMES = {"ZZZ"}
 
@@ -122,26 +125,100 @@ def _normalize_show_sequences_output_root(output_root, sequence_names):
     return normalized_root
 
 
-def _get_shot_order_number(shot_data_asset, shot_name):
-    if not shot_data_asset:
-        _log_warning(f"Shot data asset missing for '{shot_name}'. Using ShotOrderNumber 0.")
-        return 0
+def _receipt_path():
+    settings = unreal.Paths.convert_relative_path_to_full(active_beauty._get_settings_file_path())
+    return Path(settings).with_name(receipt.RECEIPT_NAME)
 
+
+def _shot_state(show, sequence, shot, warnings=None):
+    # Reuse Shot Manager's exact UObject and property checks only. Never
+    # substitute a sibling _Data asset or turn unreadable state into False/0.
     try:
-        value = shot_data_asset.get_editor_property(SHOT_ORDER_PROPERTY)
+        path = validation.shot_data_path(show, sequence, shot)
+        if not unreal.EditorAssetLibrary.does_asset_exist(path):
+            raise ValueError("missing shot data asset")
+        asset = unreal.load_asset(path)
+        if not asset:
+            raise ValueError("could not load shot data asset")
+        active, order = validation.read_asset_state(asset, path)
+        if order < 0:
+            raise ValueError("negative ShotOrderNumber")
+        return dict(sequence=sequence, shot=shot, active=active, order=order)
     except Exception as exc:
-        _log_warning(f"Shot data asset for '{shot_name}' did not expose {SHOT_ORDER_PROPERTY}. Using 0. Error: {exc}")
-        return 0
+        message = f"Skipping {shot}. Cannot read IsActive and ShotOrderNumber: {exc}"
+        _log_warning(message)
+        if warnings is not None:
+            warnings.append(message)
+        return None
 
-    if isinstance(value, bool):
-        _log_warning(f"Invalid {SHOT_ORDER_PROPERTY} for '{shot_name}': got bool {value!r}. Using 0.")
-        return 0
 
-    try:
-        return int(str(value).strip())
-    except Exception as exc:
-        _log_warning(f"Invalid {SHOT_ORDER_PROPERTY} for '{shot_name}': {value!r}. Using 0. Error: {exc}")
-        return 0
+def _live_shots(show, sequences, warnings):
+    # Include both shot folders and master names to catch missing data and
+    # still see inactive shots without media. Do not load Level Sequences.
+    shots = {}
+    for sequence in sequences:
+        root = f"/Game/_{show}/Sequences/{sequence}"
+        entries = unreal.EditorAssetLibrary.list_assets(root, recursive=False, include_folder=True)
+        names = {active_beauty._extract_asset_name(str(item).rstrip("/")) for item in entries}
+        for name in sorted(names):
+            parsed = active_beauty._parse_shot_name(name)
+            if not parsed or parsed["sequence_prefix"] != sequence:
+                continue
+            key = validation.shot_id(name, sequence)
+            if key in shots:
+                raise ValueError(f"Duplicate Unreal shot identity for {name}.")
+            shot = _shot_state(show, sequence, name, warnings)
+            if shot:
+                shots[key] = shot
+    return shots
+
+
+def dailies_input():
+    """Read Unreal state on the game thread. Local media need not still be online."""
+    show = active_beauty._find_current_show_name()
+    if not show:
+        raise ValueError("Initialize this Unreal project before creating Dailies.")
+    warnings = []
+    sequences = _coerce_sequence_names(get_sequences.run(show))
+    current = _live_shots(show, sequences, warnings)
+    if not any(shot["active"] for shot in current.values()):
+        raise ValueError("No active shot data found. Check the Unreal shot data assets.")
+    path = _receipt_path()
+    batch = receipt.read(path, show) if path.exists() else dict(folder=None, rows=[])
+    return dict(show=show, folder=batch["folder"], rows=batch["rows"],
+                shots=list(current.values()), warnings=warnings)
+
+
+def nightly_input():
+    """Call on the editor game thread before preview and again before confirmation."""
+    show = active_beauty._find_current_show_name()
+    if not show:
+        raise ValueError("Initialize this Unreal project and run Gather Show MP4 first.")
+    data = receipt.read(_receipt_path(), show)
+    sequences = _coerce_sequence_names(get_sequences.run(show))
+    output = active_beauty._get_saved_output_root()
+    if not output or not sequences:
+        raise ValueError("Check this project's OutputPath and Unreal sequence folders. Run Gather Show MP4 first.")
+    root = _normalize_show_sequences_output_root(output, sequences)
+    copied = receipt.checked_rows(data, root)
+
+    warnings = []
+    current = _live_shots(show, sequences, warnings)
+    rows = []
+    for row in copied:
+        state = current.get(row["shot"].upper())
+        if state and state["active"]:
+            rows.append(row)
+        else:
+            warnings.append(f"Skipping {row['shot']} MP4. The shot is inactive, missing or invalid in Unreal.")
+    if not rows:
+        raise ValueError("No gathered shots are still active and valid. Check the Output Log and run Gather Show MP4 again.")
+    included = {row["shot"].upper() for row in rows}
+    for key, shot in current.items():
+        if shot["active"] and key not in included:
+            warnings.append(f"{shot['shot']} is active but has no MP4 in this gather.")
+    shots = sorted(current.values(), key=lambda item: (item["order"], item["shot"]))
+    return dict(show=show, folder=data["folder"], shots=shots, rows=rows, warnings=warnings)
 
 
 def _get_active_shot_rows(show_name, sequence_name):
@@ -195,17 +272,15 @@ def _get_active_shot_rows(show_name, sequence_name):
         if not asset_obj or not isinstance(asset_obj, unreal.LevelSequence):
             continue
 
-        shot_data_asset = active_beauty._load_data_asset_for_shot(sequence_folder_path, asset_name)
-        is_active = active_beauty._get_is_active_for_shot(shot_data_asset)
-        shot_order_number = _get_shot_order_number(shot_data_asset, asset_name)
+        state = _shot_state(show_name, sanitized_sequence_name, asset_name)
 
-        if is_active:
+        if state and state["active"]:
             active_rows.append(
                 {
                     "sequence_name": sanitized_sequence_name,
                     "shot_name": asset_name,
                     "shot_number": parsed["shot_number"],
-                    "shot_order_number": shot_order_number,
+                    "shot_order_number": state["order"],
                 }
             )
 
@@ -346,6 +421,15 @@ def run(sequence_names, extension_type="mp4"):
     _log(f"Raw sequence_names: {sequence_names!r}")
     _log(f"Raw extension_type: {extension_type!r}")
 
+    # A fresh request, including MOV or a failed gather, supersedes prior
+    # MP4 eligibility. Never publish a previous batch after a failed copy.
+    try:
+        receipt_path = _receipt_path()
+        receipt_path.unlink(missing_ok=True)
+    except OSError as exc:
+        _log_error(f"Cannot clear the previous MP4 gather receipt: {exc}")
+        return ""
+
     clean_extension_type = _normalize_extension_type(extension_type)
     if not clean_extension_type:
         return ""
@@ -375,8 +459,11 @@ def run(sequence_names, extension_type="mp4"):
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M")
     extension_label = clean_extension_type.upper()
-    dump_folder = os.path.join(show_dump_root, f"{timestamp}_hero{extension_label}s")
-    active_beauty._ensure_directory(dump_folder)
+    try:
+        dump_folder = receipt.new_folder(show_dump_root, f"{timestamp}_hero{extension_label}s")
+    except (OSError, ValueError) as exc:
+        _log_error(f"Cannot create the show gather folder: {exc}")
+        return ""
 
     _log(f"Show dump folder: {dump_folder}")
 
@@ -386,6 +473,7 @@ def run(sequence_names, extension_type="mp4"):
     missing_output_folders = []
     missing_beauty_files = []
     copied_files = []
+    copied_rows = []
     active_shot_rows = []
 
     for clean_sequence_name in clean_sequence_names:
@@ -462,6 +550,12 @@ def run(sequence_names, extension_type="mp4"):
         )
 
         if active_beauty._safe_copy_file(latest_file_path, dest_path):
+            if clean_extension_type == "mp4":
+                try:
+                    copied_rows.append(receipt.copied_file(clean_sequence_name, shot_name, dest_path))
+                except (OSError, ValueError) as exc:
+                    _log_warning(f"Skipping unverified MP4 for {shot_name}: {exc}")
+                    continue
             copied_count += 1
             copied_files.append(os.path.basename(dest_path))
 
@@ -483,5 +577,10 @@ def run(sequence_names, extension_type="mp4"):
         return ""
 
     final_dump_folder = os.path.normpath(dump_folder)
+    if copied_rows:
+        try:
+            receipt.save(receipt_path, show_name, final_dump_folder, copied_rows)
+        except OSError as exc:
+            _log_error(f"MP4s gathered but unavailable for Nightly. Receipt save failed: {exc}")
     _open_folder_in_file_browser(final_dump_folder)
     return final_dump_folder

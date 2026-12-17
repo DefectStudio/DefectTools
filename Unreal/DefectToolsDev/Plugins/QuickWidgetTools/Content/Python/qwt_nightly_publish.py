@@ -1,0 +1,243 @@
+"""WBP_03_RenderingTool > On Clicked (PublishToFtrackButton or CreateDailiesButton) > Execute Python Command.
+
+All Unreal reads and UI changes happen on the game thread. The worker has
+its own Python and ftrack session. No API key crosses this interface.
+"""
+from pathlib import Path
+import queue
+import re
+import threading
+
+import unreal as u
+import gather_show_active_beauty_mp4s as gather
+import initialize_show
+import qwt_ftrack_client as client
+import qwt_ftrack_store as store
+import qwt_nightly_bridge as bridge
+
+
+_WIDGET = "/QuickWidgetTools/EditorWidgets/WBP_03_RenderingTool"
+_TITLE = "Publish to Ftrack"
+_DAILIES = "Create Dailies"
+_job = None
+
+
+def _widget():
+    bp = u.load_asset(_WIDGET)
+    return u.get_editor_subsystem(u.EditorUtilitySubsystem).find_utility_widget_from_blueprint(bp)
+
+
+def _interpreter():
+    executable = Path(u.Paths.convert_relative_path_to_full(u.get_interpreter_executable_path()))
+    if not executable.is_file() or executable.name.lower() not in ("python.exe", "pythonw.exe"):
+        raise ValueError("Cannot find the Python interpreter included with this Unreal installation.")
+    return str(executable)
+
+
+def _request(dailies=False):
+    settings = initialize_show.get_initialization_state()
+    project = initialize_show.get_project_show_name()
+    configured = (settings.get("show_name") or project).strip()
+    config = Path(u.Paths.convert_relative_path_to_full(settings["settings_path"])).resolve().parent
+    if not store.exists(config):
+        raise ValueError("Open Quick Widget Tools > Publish > Initialize and use Test & Save first.")
+    data = gather.dailies_input() if dailies else gather.nightly_input()
+    if data["show"].casefold() != configured.casefold() or configured.casefold() != project.casefold():
+        raise ValueError("The Unreal project, Initialize Project and the gather must refer to the same show.")
+    return dict(data, config=str(config))
+
+
+def _message(message, title=_TITLE):
+    u.EditorDialog.show_message(title, message, u.AppMsgType.OK)
+
+
+def _confirm(summary):
+    prompt = (summary + "\n\nShot activity and order apply across the show, including shots without MP4s."
+              "\nOnly gathered, active shots upload to Nightly."
+              "\n\nSee Output Log for the per-shot plan. Apply these changes and publish?")
+    return u.EditorDialog.show_message(_TITLE, prompt, u.AppMsgType.YES_NO, u.AppReturnType.NO) == u.AppReturnType.YES
+
+
+def _confirm_dailies(summary):
+    prompt = (summary + "\n\nOnly the internal list and version order will be saved."
+              "\nNo uploads, invitations, or shot or task changes."
+              "\n\nSee Output Log for the ordered versions. Save this review?")
+    return u.EditorDialog.show_message(_DAILIES, prompt, u.AppMsgType.YES_NO, u.AppReturnType.NO) == u.AppReturnType.YES
+
+
+def _offer_review(summary, url):
+    prefix = client.SITE.rstrip("/") + "/#view=versions_v1&itemId=projects&entityId="
+    if not re.fullmatch(re.escape(prefix) + r"[A-Za-z0-9_-]+&entityType=list", url):
+        _message(summary + "\nOpen Lists > Dailies in Ftrack.", _DAILIES)
+        return
+    u.log("[QWT Dailies] " + url)
+    prompt = summary + "\n\nOpen the review list in Ftrack?"
+    if u.EditorDialog.show_message(_DAILIES, prompt, u.AppMsgType.YES_NO, u.AppReturnType.NO) == u.AppReturnType.YES:
+        u.SystemLibrary.launch_url(url)
+
+
+def _background(executable, request, events, stop):
+    def progress(current, total, label):
+        events.put(("progress", (current, total, label)))
+    try:
+        result = bridge.run(executable, request, progress, stop)
+    except RuntimeError as exc:
+        events.put(("error", str(exc)))
+    except Exception:
+        events.put(("error", "Cannot run the Nightly worker. Check the plugin installation and preview again."))
+    else:
+        events.put(("result", result))
+
+
+class _Job:
+    def __init__(self, widget, dailies=False):
+        self.widget = widget
+        self.dailies = dailies
+        self.title = _DAILIES if dailies else _TITLE
+        self.preview = "preview_dailies" if dailies else "preview"
+        self.action = "dailies" if dailies else "publish"
+        publish = widget.get_editor_property("PublishToFtrackButton")
+        review = widget.get_editor_property("CreateDailiesButton")
+        self.button, self.other = (review, publish) if dailies else (publish, review)
+        self.other_enabled = self.other.get_is_enabled()
+        self.gather = widget.get_editor_property("GatherhShowMP4Button")
+        self.caption = self.button.get_child_at(0)
+        self.original = self.caption.get_text()
+        self.hint = self.button.get_editor_property('tool_tip_text')
+        self.enabled = self.gather.get_is_enabled()
+        self.handle = None
+        self.events = queue.SimpleQueue()
+        self.stop = threading.Event()
+        self.stage = self.preview
+        self.closed = False
+        self.busy = False
+
+    def visible(self):
+        return not self.closed and u.SystemLibrary.is_valid(self.widget) and _widget() == self.widget
+
+    def start(self, request, token=None):
+        executable = _interpreter()
+        self.stage = self.action if token else self.preview
+        self.caption.set_text(f"Cancel {self.action}" if token else "Cancel preview")
+        self.button.set_tool_tip_text("Click to stop after the current operation.")
+        self.other.set_is_enabled(False)
+        self.gather.set_is_enabled(False)
+        if self.handle is None:
+            self.handle = u.register_slate_post_tick_callback(self.tick)
+        payload = dict(request, action=self.stage)
+        if token:
+            payload["token"] = token
+        threading.Thread(target=_background, name="QWT Nightly", daemon=True,
+                         args=(executable, payload, self.events, self.stop)).start()
+
+    def cancel(self):
+        self.stop.set()
+        if self.visible():
+            self.caption.set_text("Stopping…")
+            self.button.set_tool_tip_text("Finishing the current operation before stopping.")
+
+    def finish(self):
+        global _job
+        if _job is self:
+            _job = None
+        if self.handle is not None:
+            u.unregister_slate_post_tick_callback(self.handle)
+            self.handle = None
+        if self.visible():
+            self.caption.set_text(self.original)
+            self.button.set_tool_tip_text(self.hint)
+            self.gather.set_is_enabled(self.enabled)
+            self.other.set_is_enabled(self.other_enabled)
+
+    def complete(self, result):
+        for line in result.get("details", []):
+            u.log(("[QWT Dailies] " if self.dailies else "[QWT Nightly] ") + line)
+        summary = result["summary"]
+        if self.closed:
+            self.finish()
+            return
+        if self.stage == self.preview and self.stop.is_set():
+            self.finish()
+            return
+        if self.stage == self.preview and result.get("ok") and result.get("eligible") and result.get("token"):
+            confirm = _confirm_dailies if self.dailies else _confirm
+            if confirm(summary) and self.visible() and not self.stop.is_set():
+                # Repeat the live data-asset read and revalidate the server plan
+                # with a fresh worker. Only an identical confirmed plan may write.
+                self.start(_request(self.dailies), result["token"])
+                return
+            self.finish()
+            return
+        self.finish()
+        if self.dailies and result.get("ok") and result.get("url") and not self.stop.is_set():
+            _offer_review(summary, result["url"])
+        else:
+            _message(summary + "\n\nSee Output Log for the per-shot results.", self.title)
+
+    def tick(self, delta):
+        if _job is not self or self.busy:
+            return
+        self.busy = True
+        try:
+            if not self.closed and not self.visible():
+                self.closed = True
+                self.stop.set()
+            latest = None
+            while True:
+                try:
+                    kind, data = self.events.get_nowait()
+                except queue.Empty:
+                    break
+                if kind == "progress":
+                    latest = data
+                elif kind == "error":
+                    self.finish()
+                    if not self.closed:
+                        _message(data, self.title)
+                    return
+                elif kind == "result":
+                    self.complete(data)
+                    return
+            if latest and not self.stop.is_set():
+                current, total, label = latest
+                text = f"Cancel   {current} / {total}" if total else "Cancel · Connecting"
+                self.caption.set_text(text)
+                self.button.set_tool_tip_text(label + "\nClick to stop after the current operation.")
+        except Exception as exc:
+            self.stop.set()
+            self.finish()
+            if not self.closed:
+                _message(str(exc) if isinstance(exc, ValueError) else
+                         "Could not finish Nightly. Check the connection and preview again.", self.title)
+        finally:
+            self.busy = False
+
+
+def _start(dailies):
+    """Allow only one job. Clicking its own progress button cancels it."""
+    global _job
+    if _job is not None:
+        if _job.dailies == dailies:
+            _job.cancel()
+        return
+    try:
+        widget = _widget()
+        if not widget:
+            return
+        request = _request(dailies)
+        _job = _Job(widget, dailies)
+        _job.start(request)
+    except Exception as exc:
+        if _job is not None:
+            _job.finish()
+        _message(str(exc) if isinstance(exc, (ValueError, OSError, RuntimeError)) else
+                 f"Cannot start Nightly ({type(exc).__name__}). Check the project and gather settings.",
+                 _DAILIES if dailies else _TITLE)
+
+
+def publish_to_ftrack():
+    _start(dailies=False)
+
+
+def create_dailies():
+    _start(dailies=True)
