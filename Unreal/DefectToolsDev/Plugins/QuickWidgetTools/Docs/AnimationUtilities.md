@@ -4,9 +4,9 @@ Open **Quick Widget Tools > Anim Tools**. The **Animation Utilities** group sits
 
 - **Anim Pose Library** browses and captures hand, face and body poses or clips. Choose the rig explicitly. Poses have separate Apply Pose and Apply & Key actions; clips use Insert, Merge or Replace. [Pose Library guide](AnimPoseLibrary.md)
 - **World Space Baker** saves hips and IK world motion, zeros the configured parent controls, then restores the motion at every sampled frame. Defaults are global_ctrl, root_ctrl and body_offset_ctrl. [Simple illustrated guide](WorldSpaceBaker_QuickGuide.md)
-- **Ragdoll Baker** records a selected character during Simulate, retains the raw skeletal take and creates editable per-bone FK controls by default. Familiar MetaHuman controls are an explicitly approximate option. [Ragdoll guide and fidelity limits](RagdollBaker.md)
+- **Ragdoll Baker** records selected Sequencer characters, assigns the baked clips in a new take and switches the active subsection to it. Start with Simulate off. [Ragdoll Baker guide](BakeSelectedPhysics.md)
 
-All three are Python tools opened by ordinary saved Blueprint OnClicked > Execute Python Command events. Only the existing Anim Tools widget needs an integration edit. Supporting scripts, widgets and the blank Ragdoll capture template are additions. These tools require no new native module, replacement DLL, generated C++ file, plugin descriptor edit, build script edit or startup installer.
+The three buttons use saved Blueprint On Clicked events to run Python. The tools require no separate main menu entries or startup registration.
 
 Tool panels live under the plugin's Misc folder so they do not add separate top-level Quick Widget menu entries. Opening Anim Tools or a panel never runs widget setup, rebuilds the plugin or performs source-control actions.
 

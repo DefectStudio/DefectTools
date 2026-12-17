@@ -21,8 +21,8 @@ BUTTONS = (
      'import world_space_motion_widget_setup\nworld_space_motion_widget_setup.open_tool()',
      'Save world motion, zero parent offsets, and bake preserved hips and IK motion.'),
     ('RagdollOpenButton', 'Ragdoll Baker',
-     'import metahuman_ragdoll_baker_ui\nmetahuman_ragdoll_baker_ui.open_tool()',
-     'Capture and bake MetaHuman ragdoll animation in the current project.'),
+     'import bake_selected_physics\nbake_selected_physics.run()',
+     'Bake selected skeletal mesh actors to animation clips and apply the new take. Start with Simulate off.'),
 )
 
 
@@ -176,8 +176,14 @@ def _wire_click(bp, graph, name, text, index):
                 or str(command.get_node_title()).replace(' ', '') != 'ExecutePythonCommand'
                 or not command.find_input_pin('PythonCommand').is_valid()):
             raise RuntimeError('Existing custom click graph was retained for ' + name)
-        # The saved literal remains an artist-editable command. Never replace it
-        # when reapplying setup, including intentional local artist edits.
+        # Migrate only the old default. Preserve custom commands and linked inputs.
+        if name == 'RagdollOpenButton':
+            pin = command.find_input_pin('PythonCommand')
+            previous = 'import metahuman_ragdoll_baker_ui\nmetahuman_ragdoll_baker_ui.open_tool()'
+            if not pin.list_connected_pins() and pin.get_pin_value() == previous:
+                command.modify()
+                if not pin.set_pin_value(text):
+                    raise RuntimeError('Could not update the Ragdoll Baker command.')
         return
     command = graph.add_call_function_node(COMMAND_FUNCTION)
     if command is None:
@@ -210,7 +216,6 @@ def apply(save=True):
     controls, event graphs, edited command literals and Construct execution flow.
     """
     import world_space_motion_widget_setup as baker
-    import metahuman_ragdoll_baker_ui as ragdoll
     import pose_library_widget_setup as pose
     anim = unreal.load_asset(ASSET_PATH)
     if not isinstance(anim, unreal.EditorUtilityWidgetBlueprint):
@@ -236,15 +241,6 @@ def apply(save=True):
             command = event.find_then_pin().list_connected_pins()[0].get_owning_node()
             command.set_node_pos(unreal.IntPoint(360, 4800 + index * 220))
     _compile(panel)
-    ragdoll_result = ragdoll.apply(save=False)
-    ragdoll_panel = unreal.load_asset(ragdoll.ASSET_PATH)
-    ragdoll_graph = unreal.BlueprintGraphEditor.get_graph_editor_by_name(ragdoll_panel, 'EventGraph')
-    for index, (name, _, action) in enumerate(ragdoll.BUTTONS):
-        _wire_click(ragdoll_panel, ragdoll_graph, name,
-                    'import metahuman_ragdoll_baker_ui\nmetahuman_ragdoll_baker_ui.' + action + '()', index)
-    unreal.EditorAssetLibrary.set_metadata_tag(ragdoll_panel, ragdoll.NATIVE_TAG,
-                                              json.dumps([row[0] for row in ragdoll.BUTTONS]))
-    _compile(ragdoll_panel)
     pose_result = pose.apply(save=False)
     pose_panel = unreal.load_asset(pose.ASSET_PATH)
     _compile(pose_panel)
@@ -258,13 +254,10 @@ def apply(save=True):
     _compile(anim)
     _save(panel, save)
     _save(pose_panel, save)
-    _save(ragdoll_panel, save)
-    _save(unreal.load_asset(ragdoll.TEMPLATE_PATH), save)
     _save(anim, save)
-    changed = [anim.get_path_name(), panel.get_path_name()] + pose_result['changed_assets'] + ragdoll_result['changed_assets']
+    changed = [anim.get_path_name(), panel.get_path_name()] + pose_result['changed_assets']
     unreal.log('[AnimationLibraries] Authored native Python launchers and tool panels: ' + ', '.join(changed))
     return {'success': True, 'changed_assets': changed,
             'native_launchers': [row[0] for row in BUTTONS],
             'baker_native_buttons': len(baker.BUTTONS),
-            'ragdoll_native_buttons': len(ragdoll.BUTTONS),
             'pose_native_buttons': len(pose.BUTTONS)}

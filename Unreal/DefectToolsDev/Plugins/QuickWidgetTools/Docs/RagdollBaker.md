@@ -1,6 +1,8 @@
-# Ragdoll Baker
+# Legacy MetaHuman Ragdoll Baker
 
-Open **Quick Widget Tools > Anim Tools > Animation Utilities > Ragdoll Baker**.
+For the **Ragdoll Baker** button in **Anim Tools > Animation Utilities**, use the [selected physics workflow](BakeSelectedPhysics.md). It starts simulation automatically.
+
+The notes below cover the older single-character Control Rig panel, retained for existing recordings and Python automation.
 
 1. Select one placed character in the level.
 2. Click **Settings**. Leave **Use Bone FK (Recommended)** enabled. Choose the exact body component name, output folder and duration. Set duration to 0 to stop manually.
