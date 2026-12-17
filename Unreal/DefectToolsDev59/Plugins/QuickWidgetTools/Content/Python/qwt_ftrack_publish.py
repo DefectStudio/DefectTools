@@ -1,6 +1,6 @@
 """Publish widget callbacks. See WBP_99_Publish > Event Graph > On Clicked.
 
-Each Execute Python Command imports this module and calls one public function.
+Event Construct restores the local panel. Each button calls its own function.
 Only the verification worker does network I/O. It cannot touch Unreal or save
 credentials. Closing the tab or cancelling discards its result.
 """
@@ -21,6 +21,7 @@ ACCOUNT_URL = client.SITE + "/#view=account_settings_override&itemId=me"
 SECURITY_URL = client.SITE + "/#view=security_settings&itemId=me"
 _pending = None
 _context = None
+_open_handle = None
 
 
 def _widget():
@@ -155,12 +156,9 @@ def _begin(widget, username, key, saved_id=None):
         _failure(widget, "Could not start the connection check. Please retry.")
 
 
-def initialize():
-    """Show the editor or recheck this project's saved account on explicit click."""
+def _restore(widget, *, verify=False):
+    """Display the saved account or the setup form. Only Initialize checks Ftrack."""
     global _context
-    widget = _widget()
-    if not widget:
-        return
     _stop()
     _clear(widget)
     _show(widget, "FtrackContainer", True)
@@ -171,8 +169,11 @@ def initialize():
         directory, show = _context
         widget.get_editor_property("ShowValue").set_text(show)
         saved = store.load(directory, show)
-        if saved:
+        if saved and verify:
             _begin(widget, saved["username"], saved["api_key"], saved["project_id"])
+        elif saved:
+            _form(widget, edit=False)
+            _status(widget, f'Saved account  ·  {saved["username"]}\nSelect Initialize to verify access.')
         else:
             _form(widget, edit=True)
             _status(widget, "")
@@ -182,6 +183,38 @@ def initialize():
     except Exception:
         widget.get_editor_property("ShowValue").set_text("Unavailable")
         _failure(widget, "Open Initialize Project to check your show settings, then retry.")
+
+
+def _stop_open():
+    global _open_handle
+    if _open_handle is not None:
+        u.unregister_slate_post_tick_callback(_open_handle)
+        _open_handle = None
+
+
+def _after_construct(delta):
+    _stop_open()
+    widget = _widget()
+    if widget:
+        _restore(widget)
+
+
+def on_open():
+    """Event Construct may run just before Unreal registers the utility tab."""
+    global _open_handle
+    _stop_open()
+    widget = _widget()
+    if widget:
+        _restore(widget)
+    else:
+        _open_handle = u.register_slate_post_tick_callback(_after_construct)
+
+
+def initialize():
+    _stop_open()
+    widget = _widget()
+    if widget:
+        _restore(widget, verify=True)
 
 
 def test_and_save():
@@ -206,13 +239,11 @@ def test_and_save():
 
 
 def cancel():
+    _stop_open()
     _stop()
     widget = _widget()
     if widget:
-        _clear(widget)
-        _form(widget, edit=True)
-        _status(widget, "")
-        _show(widget, "FtrackContainer", False)
+        _restore(widget)
 
 
 def change_account():

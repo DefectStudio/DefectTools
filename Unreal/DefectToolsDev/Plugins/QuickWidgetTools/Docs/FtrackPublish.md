@@ -1,18 +1,18 @@
 # Publish · Ftrack setup
 
-Open **Quick Widget Tools → Publish → Initialize**. The widget reads the show from Initialize Project and falls back to the project filename when the show is blank. Opening the Publish tab alone does not contact Ftrack.
+Open **Quick Widget Tools → Publish**. The Ftrack panel shows the local **Saved account** summary or the setup form immediately. Select **Initialize** to verify a saved account and show **Connected as**. The widget reads the show from Initialize Project and falls back to the project filename when the show is blank. Opening the Publish tab alone does not contact Ftrack.
 
 1. **Find username** opens the studio's My account page. Use the value labeled **Email (Username)**.
 2. **Find API key** opens **Security settings**. Copy your **Personal API key** into the masked field. Resetting the key can break existing integrations. Both shortcuts open through the system default browser. Sign in to the studio there if prompted.
 3. **Test & Save** checks your active user and visibility of the named project over HTTPS. It saves only after both checks pass. The check does not publish anything or test write permission.
 
-**Initialize** checks a previously saved connection. **Change account** keeps that connection until the replacement passes verification. **Cancel** discards pending input. **Forget connection** asks before removing the local save and leaves the Ftrack key active.
+**Change account** keeps that connection until the replacement passes verification. **Cancel** discards pending input and restores the saved summary or blank setup form. **Forget connection** asks before removing the local save and leaves the Ftrack key active.
 
 Windows encrypts the record for the current Windows user with DPAPI. The file is **FtrackCredentials.json** beside **QuickWidgetToolsSettings.ini** under the project's Saved/Config folder. Clearing Saved, switching Windows accounts or moving the project can require setup again. Use a separate checkout per artist. Keep Saved excluded from source control.
 
 ## Editing the tool
 
-Open **WBP_99_Publish → Event Graph** in the plugin's EditorWidgets folder. Each On Clicked event connects to its own Execute Python Command node. These commands import qwt_ftrack_publish and call the matching function. Keep private input out of command strings and logs.
+Open **WBP_99_Publish → Event Graph** in the plugin's EditorWidgets folder. Event Construct runs `qwt_ftrack_publish.on_open()` to show the local project and account. Each On Clicked event connects to its own Execute Python Command node. These commands import qwt_ftrack_publish and call the matching function. Keep private input out of command strings and logs.
 
 The Python files live in QuickWidgetTools/Content/Python.
 
