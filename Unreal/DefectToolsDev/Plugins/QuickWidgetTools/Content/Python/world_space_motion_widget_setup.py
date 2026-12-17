@@ -745,14 +745,13 @@ def apply_capture(widget=None):
             raise RuntimeError('Wait for the running operation or Cancel.')
         cache = _selected_cache(instance)
         metadata = _core().inspect_cache(cache)
-        saved_parents = metadata.get('zero_parents')
-        if saved_parents and {str(n).lower() for n in saved_parents} != {n.lower() for n in _parents(instance)}:
+        saved_parents = metadata.get('zero_parents', [])
+        if {str(n).lower() for n in saved_parents} != {n.lower() for n in _parents(instance)}:
             raise RuntimeError('This capture records different parents. Choose its parents in Options or Save again.')
         sections = list(unreal.LevelSequenceEditorBlueprintLibrary.get_selected_sections())
-        if len(sections) > 1:
-            raise RuntimeError('Select just one intended Control Rig section, or clear section selection.')
+        sections = [section for section in sections if isinstance(section, unreal.MovieSceneControlRigParameterSection)]
         result = _core().apply(cache_asset=cache, rig=_chosen_rig(instance, False),
-                               destination_section=sections[0] if sections else None,
+                               destination_section=sections[0] if len(sections) == 1 else None,
                                mode=_state(instance)['mode'], translation_axes=_axes(instance, 'T'),
                                rotation_axes=_axes(instance, 'R'), **_range_options(instance))
         return _start(instance, result, 'apply')

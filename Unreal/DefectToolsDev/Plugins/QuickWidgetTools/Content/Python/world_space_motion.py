@@ -4,6 +4,7 @@ rebakes hips/IK motion without moving initial control offsets or parent scales.
 Saved helper assets remain portable, and source animation is never autosaved.
 """
 from __future__ import annotations
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from fractions import Fraction
 import hashlib,json,math,re,traceback,uuid
@@ -144,16 +145,36 @@ def _component_world(c):
  _require(min(s)>0 and max(s)-min(s)<.00001,'Nonuniform/negative component scale can introduce shear and is unsupported.')
  return t
 
+def _nested():
+ return _ed().get_current_level_sequence()!=_ed().get_focused_level_sequence()
+
+
+def _require_active_nested_frame(seq):
+ if not _nested():return
+ # A stale spawnable can remain bound after a subsequence stops evaluating.
+ # Check its exclusive playback end and the first subsection in root time.
+ frame=sum(_get_tick())*_rate(seq.get_display_rate())/_rate(seq.get_tick_resolution())
+ hierarchy=list(_ed().get_sub_sequence_hierarchy())
+ _require(hierarchy and all(s and s.is_active() for s in hierarchy),'The focused animation subsequence is inactive.')
+ root=_ed().get_current_level_sequence();outer=hierarchy[0]
+ position=_ed().get_global_position(TICKS).frame
+ root_frame=(position.frame_number.value+position.sub_frame)*_rate(root.get_display_rate())/_rate(root.get_tick_resolution())
+ _require(seq.get_playback_start()<=frame<seq.get_playback_end() and
+          (not outer.has_start_frame() or root_frame>=outer.get_start_frame()) and
+          (not outer.has_end_frame() or root_frame<outer.get_end_frame()),
+          'Capture range includes an inactive subsequence frame. Use its active range and Save again.')
+
+
 def _refresh_physical(rig,controls):
- # Sequencer force_update alone does not tick the skeletal component in a
- # headless editor. The native WORLD GET provider performs TickAnimation,
- # RefreshBoneTransforms, follower refresh and FinalizeBoneTransform. Trigger
- # it once per sample, then read every selected control from that same pose.
- # This is a read API; the legacy WORLD SET API is intentionally never used.
- _require(controls,'No controls to evaluate.')
+ # This provider ticks the bound skeletal mesh, so control and bone reads
+ # below come from the same evaluated pose, including additive layers.
+ seq=_focused();_require(controls,'No controls to evaluate.')
+ _require_active_nested_frame(seq)
  tick=_get_tick()[0]
- return unreal.ControlRigSequencerLibrary.get_control_rig_world_transform(
-  _focused(),rig,str(controls[0]),unreal.FrameNumber(tick),TICKS)
+ transforms=unreal.ControlRigSequencerLibrary.get_control_rig_world_transforms(
+  seq,rig,str(controls[0]),[unreal.FrameNumber(tick)],TICKS)
+ _require(len(transforms)==1,'Control Rig has no live binding at frame tick '+str(tick)+'. Check the focused shot and capture range.')
+ return transforms[0]
 
 def _read_world(rig,component,controls):
  _refresh_physical(rig,controls)
@@ -172,13 +193,14 @@ def _channel_record(ch):
  keys=[]
  for k in ch.get_keys():
   t=k.get_time(time_unit=TICKS);value=k.get_value()
-  # Native Python AddKey and SetValue both canonicalize -0.0 to +0.0.
-  # Only numeric zero KEY VALUES compare equally; tangent attributes remain
-  # bit-sensitive, and immutable cache samples/checksums are never normalized.
+  # Sequencer canonicalizes signed zero in values and auto tangents when
+  # adjacent keys change. Compare those zeros numerically in curve snapshots.
   if isinstance(value,float) and value==0.0:value=0.0
   row={'time':[int(t.frame_number.value),float(t.sub_frame)],'value':value,'attrs':{}}
   for a in _KEY_ATTRS:
-   if hasattr(k,'get_'+a):row['attrs'][a]=getattr(k,'get_'+a)()
+   if hasattr(k,'get_'+a):
+    attr=getattr(k,'get_'+a)()
+    row['attrs'][a]=0.0 if isinstance(attr,float) and attr==0.0 else attr
   keys.append(row)
  hd=bool(ch.has_default()) if hasattr(ch,'has_default') else False
  default=ch.get_default() if hd else None
@@ -206,25 +228,37 @@ def _fingerprint(s):return _digest(_records(s))
 def _protected_records(s,n):return {k:v['record'] for k,v in s['channels'].items() if v['record']['name'].split('.')[0]==n}
 
 def _restore_channel(ch,row):
- for k in list(ch.get_keys()):ch.remove_key(k)
- if row['has_default']:ch.set_default(row['default'])
- elif hasattr(ch,'remove_default'):ch.remove_default()
- created=[]
- for k in row['keys']:
-  new=ch.add_key(unreal.FrameNumber(k['time'][0]),k['value'],sub_frame=k['time'][1],time_unit=TICKS)
-  created.append((new,k))
- # Restore attributes after all keys exist; adding a later key can otherwise
- # recalculate an earlier key's automatic tangents.
- for new,k in created:
-  for a in _KEY_ATTRS:
-   if a in k['attrs'] and hasattr(new,'set_'+a):getattr(new,'set_'+a)(k['attrs'][a])
+ keys={}
+ for key in ch.get_keys():
+  time=key.get_time(time_unit=TICKS)
+  keys[(int(time.frame_number.value),float(time.sub_frame))]=key
+ expected={tuple(record['time']):record for record in row['keys']}
+ for time,key in keys.items():
+  if time not in expected:ch.remove_key(key)
+ restored=[]
+ for time,record in expected.items():
+  key=keys.get(time)
+  if key is None:
+   key=ch.add_key(unreal.FrameNumber(time[0]),record['value'],sub_frame=time[1],time_unit=TICKS)
+  elif key.get_value()!=record['value']:key.set_value(record['value'])
+  restored.append((key,record))
+ # Adding or removing one key can recalculate its neighbors' tangents.
+ for key,record in restored:
+  for attr,value in record['attrs'].items():
+   if getattr(key,'get_'+attr)()!=value:getattr(key,'set_'+attr)(value)
+
 
 def _restore_snapshot(before):
  for v in before['sections'].values():
-  s,r=v['object'],v['record'];s.modify();s.set_start_frame_bounded(r['has_start']);s.set_end_frame_bounded(r['has_end'])
-  if r['has_start']:s.set_start_frame(r['start'])
-  if r['has_end']:s.set_end_frame(r['end'])
-  s.set_is_active(r['active']);s.set_is_locked(r['locked'])
+  s,r=v['object'],v['record'];current=_section_record(s)
+  if current==r:continue
+  s.modify()
+  if current['has_start']!=r['has_start']:s.set_start_frame_bounded(r['has_start'])
+  if current['has_end']!=r['has_end']:s.set_end_frame_bounded(r['has_end'])
+  if r['has_start'] and current['start']!=r['start']:s.set_start_frame(r['start'])
+  if r['has_end'] and current['end']!=r['end']:s.set_end_frame(r['end'])
+  if current['active']!=r['active']:s.set_is_active(r['active'])
+  if current['locked']!=r['locked']:s.set_is_locked(r['locked'])
  for v in before['channels'].values():
   if _digest(_channel_record(v['object']))!=_digest(v['record']):_restore_channel(v['object'],v['record'])
  # AddKeyInChannel broadcasts OnChannelChangedWithTime. Control Rig can
@@ -415,7 +449,8 @@ class _Job:
    try:_restore_snapshot(self.ctx['before']);self.ctx['applied']=False
    except Exception as exc:error=str(error)+'; ROLLBACK FAILED: '+str(exc)
   try:
-   if _ed().get_focused_level_sequence()==self.ctx['sequence']:_set_tick(self.ctx['original_tick'])
+   if _ed().get_focused_level_sequence()==self.ctx['sequence']:
+    _set_tick(self.ctx['original_tick']);_ed().force_update()
   except Exception:pass
   self.info.update(state=state,error=error,result=result,progress=1. if state=='succeeded' else self.info['progress'])
   self.info['message']=result['message'] if result else str(error or 'Cancelled; original animation restored.')
@@ -435,6 +470,11 @@ class _Job:
   try:
    if self.cancelled:self.stop('cancelled');return
    _require(_focused()==self.ctx['sequence'],'Focused sequence changed during operation.')
+   if self.phase=='prepare' and self.ctx.get('layer_sections'):
+    self.info['message']='Baking evaluated layers to an Animation Sequence and restoring world motion.'
+    self.ctx['check_cancelled']=lambda: _require(not self.cancelled,'Cancelled; original animation restored.')
+    result=_run_layered_apply(self.ctx)
+    self.stop('succeeded',result=result);return
    ticks=self.ctx['data']['ticks'];count=len(ticks)
    if self.index>=count:
     if self.phase=='capture':
@@ -455,7 +495,10 @@ class _Job:
    self.info['progress']=offset+(.5 if self.kind=='apply' else 1.)*self.index/count
    self.info['message']='%s: sample %d / %d'%(self.phase.capitalize(),self.index,count)
   except Exception as exc:
-   unreal.log_error('World Space Motion: '+traceback.format_exc());self.stop('failed',str(exc))
+   if self.cancelled and str(exc)=='Cancelled; original animation restored.':
+    self.stop('cancelled')
+   else:
+    unreal.log_error('World Space Motion: '+traceback.format_exc());self.stop('failed',str(exc))
 
 def _start(kind,ctx,settle_ticks):
  global _ACTIVE,_LAST_JOB
@@ -471,7 +514,7 @@ def capture(rig=None,controls=None,protected_mover=None,start_frame=None,end_fra
  ctx=_capture_context(rig,controls,protected_mover,start_frame,end_frame,cache_name,cache_path,sample_step_ticks,**options)
  return _start('capture',ctx,settle_ticks)
 
-def apply(cache_asset,rig=None,destination_section=None,position_tolerance_cm=.01,rotation_tolerance_degrees=.01,scale_tolerance=.0001,settle_ticks=2,**options):
+def apply(cache_asset,rig=None,destination_section=None,position_tolerance_cm=None,rotation_tolerance_degrees=None,scale_tolerance=.0001,settle_ticks=2,**options):
  _require(_ACTIVE is None,'Another world-motion job is running.')
  ctx=_apply_context(cache_asset,rig,destination_section,position_tolerance_cm,rotation_tolerance_degrees,scale_tolerance,**options)
  return _start('apply',ctx,settle_ticks)
@@ -653,11 +696,47 @@ def _resolve_range(seq,rig,track,names,mode,range_mode,start,end):
  if rm=='time_slider':
   a=int(_ed().get_selection_range_start());stop=int(_ed().get_selection_range_end())
   if stop>a:return _range_ticks(seq,a,stop-1)
-  a=seq.get_playback_start();b=seq.get_playback_end()-1
-  if _terminal_key_exists(seq,track,names):b=seq.get_playback_end()
-  return _range_ticks(seq,a,b)
+  return _full_playback(seq,track,names)
  if rm=='start_end':return _range_ticks(seq,seq.get_playback_start() if start is None else start,seq.get_playback_end()-1 if end is None else end)
- return _ORDINARY_RANGE(seq,rig,track,names,mode,range_mode,start,end)
+ a,b,ticks=_ORDINARY_RANGE(seq,rig,track,names,mode,range_mode,start,end)
+ if _nested() and b==seq.get_playback_end():return _range_ticks(seq,a,b-1)
+ return a,b,ticks
+
+
+def _full_playback(seq,track,names):
+ end=seq.get_playback_end()
+ # A standalone sequence can carry a terminal guard key. Its nested
+ # subsection is inactive at its exclusive end even if that key exists.
+ terminal=not _nested() and _terminal_key_exists(seq,track,names)
+ return _range_ticks(seq,seq.get_playback_start(),end if terminal else end-1)
+
+
+def _apply_destination(seq,track,requested,d):
+ sections=list(track.get_sections())
+ active=[s for s in sections if s.is_active() and
+         (not s.has_start_frame() or s.get_start_frame()<=d['end_frame']) and
+         (not s.has_end_frame() or s.get_end_frame()>d['start_frame'])]
+ absolute=unreal.MovieSceneBlendType.ABSOLUTE
+ additive=unreal.MovieSceneBlendType.ADDITIVE
+ blend_types={s:s.get_blend_type() for s in active}
+ layers=[s for s,blend in blend_types.items() if blend.is_valid and blend.blend_type==additive]
+ if not layers:
+  if requested is None and len(active)==1:
+   blend=blend_types[active[0]]
+   if blend.is_valid and blend.blend_type==absolute:requested=active[0]
+  return _resolve_section(track,requested,d),()
+ if isinstance(requested,str):requested=next((s for s in sections if _path(s)==requested),requested)
+ _require(requested is None or requested in sections,'Selected section belongs to another Control Rig.')
+ base=[s for s,blend in blend_types.items() if blend.is_valid and blend.blend_type==absolute]
+ _require(len(base)==1 and len(active)==1+len(layers),
+          'Layer rebake requires one Absolute base and additive Control Rig layers.')
+ _require(all(not s.is_locked() for s in active),'Unlock the active Control Rig layers before Apply.')
+ _require(d.get('mode')=='Anim','Use Anim mode to flatten additive Control Rig layers.')
+ _require(d['ticks']==_full_playback(seq,track,d['controls'])[2],
+          'Flattening requires Save and Apply across the full playback range. Clear the time selection and use Time Slider.')
+ _require(set(d['translation_axes'])==set(d['rotation_axes'])=={'x','y','z'},
+          'Choose T All and R All to verify the flattened layers against the saved body motion.')
+ return _resolve_section(track,base[0],d),tuple(active)
 
 
 def _mix_world(saved,current,t_axes,r_axes):
@@ -698,19 +777,53 @@ def _apply_context(cache_asset,rig,destination_section,position_tolerance_cm,rot
    ratio=_rate(seq.get_tick_resolution())/_rate(seq.get_display_rate());lo,hi=_round(a*ratio),_round(b*ratio);indices=[i for i,t in enumerate(original['ticks']) if lo<=t<=hi]
    _require(indices and original['ticks'][indices[0]]==lo and original['ticks'][indices[-1]]==hi,'Saved sampling does not include the Apply boundary frames.')
    d['ticks']=[original['ticks'][i] for i in indices];d['start_frame']=a;d['end_frame']=b
-  else:indices=list(range(len(original['ticks'])))
+  else:
+   _require(not _nested() or d['end_frame']<seq.get_playback_end(),
+            'The old capture includes the inactive subsequence end. Choose its active Apply range or Save again.')
+   indices=list(range(len(original['ticks'])))
  d['samples']={n:[original['samples'][n][i] for i in indices] for n in names}
  bones={n:[values[i] for i in indices] for n,values in bones.items()}
  d['translation_axes']=_axes(original.get('translation_axes') if translation_axes is None else translation_axes)
  d['rotation_axes']=_axes(original.get('rotation_axes') if rotation_axes is None else rotation_axes)
  _require(d['translation_axes'] or d['rotation_axes'],'Select at least one translation or rotation axis.')
- section=_resolve_section(track,destination_section,d);before=_snapshot(seq)
+ section,layers=_apply_destination(seq,track,destination_section,d);before=_snapshot(seq)
+ if layers:_require(bones,'Save a new capture with body joint samples before flattening layers.')
  if d.get('protected_mover'):_require(_protected_records(before,d['protected_mover']),'Protected mover channels cannot be inspected.')
- return {'sequence':seq,'rig':rig,'track':track,'binding':binding,'component':_component(seq,binding),'cache':asset,'data':d,'bone_samples':bones,'section':section,'before':before,'original_tick':sum(_get_tick()),'global_samples':{n:[] for n in names},'desired_world_samples':{n:[] for n in names},'parent_scales':{n:[] for n in zero},'position_tolerance':float(position_tolerance_cm),'rotation_tolerance':float(rotation_tolerance_degrees),'scale_tolerance':float(scale_tolerance),'applied':False,'verification':{'max_position_error_cm':0.,'max_rotation_error_degrees':0.,'max_scale_error':0.,'samples_checked':0,'bone_samples_checked':0,'max_bone_position_error_cm':0.,'max_bone_rotation_error_degrees':0.,'parents_zero_samples_checked':0}}
+ # Moving animation into the normalized IK hierarchy can amplify numerical
+ # error around a straight limb. Keep the control gate and caller-supplied
+ # tolerances strict, with a sub-millimeter default for layered mesh bones.
+ position=.01 if position_tolerance_cm is None else float(position_tolerance_cm)
+ rotation=.01 if rotation_tolerance_degrees is None else float(rotation_tolerance_degrees)
+ bone_position=.02 if layers and position_tolerance_cm is None else position
+ bone_rotation=.02 if layers and rotation_tolerance_degrees is None else rotation
+ return {'sequence':seq,'rig':rig,'track':track,'binding':binding,'component':_component(seq,binding),'cache':asset,'data':d,'bone_samples':bones,'section':section,'layer_sections':layers,'before':before,'original_tick':sum(_get_tick()),'global_samples':{n:[] for n in names},'desired_world_samples':{n:[] for n in names},'parent_scales':{n:[] for n in zero},'position_tolerance':position,'rotation_tolerance':rotation,'bone_position_tolerance':bone_position,'bone_rotation_tolerance':bone_rotation,'scale_tolerance':float(scale_tolerance),'applied':False,'verification':{'max_position_error_cm':0.,'max_rotation_error_degrees':0.,'max_scale_error':0.,'samples_checked':0,'bone_samples_checked':0,'bone_position_tolerance_cm':bone_position,'bone_rotation_tolerance_degrees':bone_rotation,'max_bone_position_error_cm':0.,'max_bone_rotation_error_degrees':0.,'parents_zero_samples_checked':0}}
 
 def _sample_component(ctx,index):
  _refresh_physical(ctx['rig'],ctx['data']['controls'])
+ if _nested() and not ctx.get('needs_local_keys'):
+  root=_ed().get_current_level_sequence()
+  frame=_ed().get_global_position(TICKS).frame
+  ctx['needs_local_keys']=(_rate(root.get_tick_resolution())!=_rate(ctx['sequence'].get_tick_resolution()) or
+                           abs(frame.frame_number.value+frame.sub_frame-sum(_get_tick()))>.001)
  for n in ctx['data'].get('zero_parents',[]):ctx['parent_scales'][n].append(_local_value_data(ctx['rig'],n)[6:9])
+
+
+def _use_local_keys(ctx):
+ # Retain the rig's native control setter when root and focused time agree.
+ # The fallback writes exact local key times on shifted/nested instances.
+ return bool(ctx.get('needs_local_keys'))
+
+
+def _hold_native_controls(ctx):
+ tick=ctx.get('guard_tick')
+ if tick is None:return
+ last=ctx['data']['ticks'][-1];names=set(ctx['data']['controls'])
+ for channel in ctx['section'].get_all_channels():
+  if str(channel.channel_name).split('.')[0] not in names:continue
+  if not isinstance(channel,(unreal.MovieSceneScriptingFloatChannel,unreal.MovieSceneScriptingDoubleChannel)):continue
+  values=[k.get_value() for k in channel.get_keys()
+          if k.get_time(time_unit=TICKS).frame_number.value==last]
+  if values:channel.add_key(unreal.FrameNumber(tick),values[-1],time_unit=TICKS,interpolation=unreal.MovieSceneKeyInterpolation.LINEAR)
 
 
 def _parent_axis(name,parent):
@@ -719,7 +832,7 @@ def _parent_axis(name,parent):
  return remainder.startswith('Location.') or remainder.startswith('Rotation.')
 
 def _assert_apply_scope(ctx,after):
- before=ctx['before'];d=ctx['data'];parents=d.get('zero_parents',[]);a,b=d['ticks'][0],d['ticks'][-1]
+ before=ctx['before'];d=ctx['data'];parents=d.get('zero_parents',[]);a,b=d['ticks'][0],ctx.get('guard_tick',d['ticks'][-1])
  _require(before['channels'].keys()==after['channels'].keys(),'Unexpected channel structure change.')
  _require(_digest({k:v['record'] for k,v in before['sections'].items()})==_digest({k:v['record'] for k,v in after['sections'].items()}),'A section range/state changed.')
  for ident,old in before['channels'].items():
@@ -734,6 +847,7 @@ def _assert_apply_scope(ctx,after):
 
 def _zero_parent_curves(ctx):
  d=ctx['data'];parents=d.get('zero_parents',[]);ticks=d['ticks']
+ if 'guard_tick' in ctx:ticks=[*ticks,ctx['guard_tick']]
  for n in parents:
   channels=[v for v in ctx['before']['channels'].values() if v['section']==ctx['section'] and _parent_axis(v['record']['name'],n)]
   _require(len(channels)==6,'Parent requires all six local T/R channels on destination section: '+n)
@@ -746,36 +860,93 @@ def _zero_parent_curves(ctx):
 
 def _write_apply(ctx):
  _require(_fingerprint(ctx['before'])==_fingerprint(_snapshot(ctx['sequence'])),'Animation changed while preparing Apply.')
- d=ctx['data'];names=d['controls'];ticks=d['ticks'];frames=[unreal.FrameNumber(t) for t in ticks]
+ d=ctx['data'];names=d['controls'];ticks=d['ticks']
+ layered=bool(ctx['layer_sections']);local_write=_use_local_keys(ctx)
+ check=ctx.get('check_cancelled',lambda:None)
  try:
-  with unreal.ScopedEditorTransaction('Zero parents and restore world motion'):
+  transaction=nullcontext() if layered else unreal.ScopedEditorTransaction('Zero parents and restore world motion')
+  with transaction:
    for obj in (ctx['sequence'],ctx['track'],ctx['section'],ctx['rig'],ctx['rig'].get_hierarchy()):obj.modify()
+   if local_write:
+    import world_space_motion_local_keys
+    writer=world_space_motion_local_keys.LocalKeyWriter(ctx['rig'],ctx['section'],names)
    ctx['applied']=True;_zero_parent_curves(ctx)
-   # Re-evaluate after zeroing actual control-value curves. Initial hierarchy
-   # offsets and parent scales remain untouched. Recompute component space and
-   # unchecked WORLD axes from the now-zero-parent pose, then restore controls.
-   ctx['global_samples']={n:[] for n in names};ctx['desired_world_samples']={n:[] for n in names}
+   # Solve hips and IK after zeroing the actual parent value curves. Keep
+   # initial offsets and scale, and express each target in the live component.
    for i,tick in enumerate(ticks):
-    _evaluate(tick,ctx.get('evaluator'));_refresh_physical(ctx['rig'],names);parent=_component_world(ctx['component']);h=ctx['rig'].get_hierarchy()
+    check();_evaluate(tick,ctx.get('evaluator'));_refresh_physical(ctx['rig'],names)
+    parent=_component_world(ctx['component']);h=ctx['rig'].get_hierarchy();targets={}
     for n in names:
      current=_transform_data(unreal.MathLibrary.compose_transforms(h.get_global_transform(_key(n)),parent))
-     desired=_mix_world(d['samples'][n][i],current,d['translation_axes'],d['rotation_axes']);ctx['desired_world_samples'][n].append(desired)
-     ctx['global_samples'][n].append(unreal.MathLibrary.make_relative_transform(_transform(desired),parent))
-   for v in ctx['before']['channels'].values():
-    if v['section']==ctx['section'] and v['record']['name'].split('.')[0] in names:
-     for key in list(v['object'].get_keys()):
-      t=key.get_time(time_unit=TICKS)
-      if ticks[0]<=t.frame_number.value+t.sub_frame<=ticks[-1]:v['object'].remove_key(key)
-   arrays=[]
-   for n in names:
-    row=unreal.ArrayOfRigControlTransforms();row.control_name=n;row.transforms=ctx['global_samples'][n];arrays.append(row)
-   _require(unreal.ControlRigSequencerLibrary.batch_set_control_transforms(ctx['sequence'],ctx['rig'],arrays,frames,unreal.ControlRigTransformSpace.GLOBAL,ctx['section'],TICKS),'Native motion rebake failed.')
+     desired=_mix_world(d['samples'][n][i],current,d['translation_axes'],d['rotation_axes'])
+     ctx['desired_world_samples'][n].append(desired)
+     targets[n]=unreal.MathLibrary.make_relative_transform(_transform(desired),parent)
+    if local_write:writer.sample(tick,targets)
+    else:
+     for n in names:ctx['global_samples'][n].append(targets[n])
+   if local_write:
+    if 'guard_tick' in ctx:writer.hold(ctx['guard_tick'])
+    writer.write()
+   else:
+    for v in ctx['before']['channels'].values():
+     if v['section']==ctx['section'] and v['record']['name'].split('.')[0] in names:
+      for key in list(v['object'].get_keys()):
+       t=key.get_time(time_unit=TICKS)
+       if ticks[0]<=t.frame_number.value+t.sub_frame<=ticks[-1]:v['object'].remove_key(key)
+    arrays=[]
+    for n in names:
+     row=unreal.ArrayOfRigControlTransforms();row.control_name=n;row.transforms=ctx['global_samples'][n];arrays.append(row)
+    frames=[unreal.FrameNumber(t) for t in ticks]
+    _require(unreal.ControlRigSequencerLibrary.batch_set_control_transforms(ctx['sequence'],ctx['rig'],arrays,frames,unreal.ControlRigTransformSpace.GLOBAL,ctx['section'],TICKS),'Native motion rebake failed.')
+    _hold_native_controls(ctx)
    _restore_channel_defaults(ctx['before'])
    _restore_outside_tangents(ctx)
    _assert_apply_scope(ctx,_snapshot(ctx['sequence']))
-  ctx['postwrite_fingerprint']=_fingerprint(_snapshot(ctx['sequence']))
  except Exception:
-  _restore_snapshot(ctx['before']);ctx['applied']=False;raise
+  if not layered and ctx['applied']:_restore_snapshot(ctx['before']);ctx['applied']=False
+  raise
+
+
+def _unrelated_records(snapshot,sections):
+ excluded={_path(s) for s in sections}
+ return _records({
+  'sections':{k:v for k,v in snapshot['sections'].items() if k not in excluded},
+  'channels':{k:v for k,v in snapshot['channels'].items() if _path(v['section']) not in excluded},
+ })
+
+
+def _run_layered_apply(ctx):
+ import world_space_motion_layers
+ original=ctx['before'];base=ctx['section'];state=None
+ seq=ctx['sequence'];evaluator=ctx.get('evaluator');ticks=ctx['data']['ticks']
+ check=ctx.get('check_cancelled',lambda:None)
+ with unreal.ScopedEditorTransaction('Flatten Control Rig layers and restore world motion'):
+  try:
+   for i,tick in enumerate(ticks):
+    check();_evaluate(tick,evaluator);_sample_component(ctx,i)
+   _require(_fingerprint(original)==_fingerprint(_snapshot(seq)),'Animation changed while preparing the layer bake.')
+   state=world_space_motion_layers.prepare(ctx)
+   ctx['before']=_snapshot(seq)
+   if state.get('guard_tick') is not None:ctx['guard_tick']=state['guard_tick']
+   _write_apply(ctx)
+   for i,tick in enumerate(ticks):
+    check();_evaluate(tick,evaluator);_verify_sample(ctx,i)
+   result=_finish_apply(ctx)
+   others=_unrelated_records(original,ctx['layer_sections'])
+   _require(_digest(others)==_digest(_unrelated_records(_snapshot(seq),(*ctx['layer_sections'],ctx['section']))),
+            'A section outside the flattened Control Rig layers changed.')
+   world_space_motion_layers.commit(state)
+   ctx['applied']=False
+  except Exception:
+   if state is not None:world_space_motion_layers.rollback(state)
+   ctx['before']=original;ctx['section']=base;ctx['applied']=False
+   _require(_fingerprint(original)==_fingerprint(_snapshot(seq)),
+            'Layer rollback could not restore the original sections. Reload the sequence before saving.')
+   raise
+ result['layers_flattened']=len(ctx['layer_sections'])
+ result['layer_bake']=state['evidence']
+ result['message']='Rebaked %d Control Rig layers into one section. '%result['layers_flattened']+result['message']
+ return result
 
 
 def _verify_sample(ctx,index):
@@ -801,26 +972,32 @@ def _finish_apply(ctx):
  axes={'translation':list(d['translation_axes']),'rotation':list(d['rotation_axes'])}
  scope='all_body_joints_and_supported_controls' if full else 'selected_world_axes'
  detail=(str(bone_count)+' body joints and supported control channels') if full else ('selected world axes only (T: '+(', '.join(a.upper() for a in axes['translation']) or 'none')+'; R: '+(', '.join(a.upper() for a in axes['rotation']) or 'none')+')')
- message='Parents zeroed; world motion verified for '+detail+'. Save the animation sequence when ready.'
+ message=('Parents zeroed. ' if d.get('zero_parents') else '')+'World motion verified for '+detail+'. Save the animation sequence when ready.'
  return {'cache_asset':_path(ctx['cache']),'controls':d['controls'],'zero_parents':d.get('zero_parents',[]),'parents_zeroed':bool(d.get('zero_parents')),'parent_scales_unchanged':True,'full_body_verified':full,'verified_body_joint_count':bone_count,'verified_world_axes':axes,'verification_scope':scope,'destination_section':_path(ctx['section']),'verification':ctx['verification'],'excluded_reference_bones':excluded,'source_sequence_saved':False,'helpers_retained':True,'message':message}
 def _restore_outside_tangents(ctx):
- # Native AddKey may recalculate adjacent AUTO tangents. Keep outside key
- # times/values strictly unchanged and restore just those tangent attributes.
- lo,hi=ctx['data']['ticks'][0],ctx['data']['ticks'][-1]
+ # Native Control Rig keying can wind surrounding Euler keys and recalculate
+ # their tangents. Restore the exact authored keys beyond the bake range.
+ lo,hi=ctx['data']['ticks'][0],ctx.get('guard_tick',ctx['data']['ticks'][-1])
  for old in ctx['before']['channels'].values():
   name=old['record']['name'];control=name.split('.')[0]
   allowed=old['section']==ctx['section'] and (control in ctx['data']['controls'] or any(_parent_axis(name,n) for n in ctx['data'].get('zero_parents',[])))
   if not allowed:continue
-  now={tuple([int(k.get_time(time_unit=TICKS).frame_number.value),float(k.get_time(time_unit=TICKS).sub_frame)]):k for k in old['object'].get_keys()}
+  channel=old['object'];outside=[]
+  now={}
+  for key in channel.get_keys():
+   time=key.get_time(time_unit=TICKS)
+   now[(int(time.frame_number.value),float(time.sub_frame))]=key
   for record in old['record']['keys']:
-   t=record['time'][0]+record['time'][1]
-   if lo<=t<=hi:continue
-   key=now.get(tuple(record['time']));_require(key is not None,'Native bake removed an outside-range key: '+name)
-   value=key.get_value()
-   if isinstance(value,float) and value==0.0:value=0.0 # same numeric-zero rule as the curve snapshot
-   _require(_digest(value)==_digest(record['value']),'Native bake changed an outside-range key value: '+name)
-   for attr in _KEY_ATTRS:
-    if attr in record['attrs'] and hasattr(key,'set_'+attr):getattr(key,'set_'+attr)(record['attrs'][attr])
+   time=tuple(record['time'])
+   if lo<=sum(time)<=hi:continue
+   key=now.get(time)
+   if key is None:key=channel.add_key(unreal.FrameNumber(time[0]),record['value'],sub_frame=time[1],time_unit=TICKS)
+   elif key.get_value()!=record['value']:key.set_value(record['value'])
+   outside.append((key,record))
+  for key,record in outside:
+   for attr,value in record['attrs'].items():
+    if getattr(key,'get_'+attr)()!=value:getattr(key,'set_'+attr)(value)
+
 
 def _capabilities(kind):
  transform='transform' in kind
@@ -837,7 +1014,7 @@ def _verify_sample(ctx,index):
  for n,value in actual.items():
   expected=ctx['desired_world_samples'][n][index];raw=_delta(expected,value);caps=_capabilities(_kind(ctx['rig'],n));dp,da,ds=[v if enabled else 0. for v,enabled in zip(raw,caps)]
   stats['max_position_error_cm']=max(stats['max_position_error_cm'],dp);stats['max_rotation_error_degrees']=max(stats['max_rotation_error_degrees'],da);stats['max_scale_error']=max(stats['max_scale_error'],ds);stats['samples_checked']+=1
-  _require(dp<=ctx['position_tolerance'] and da<=ctx['rotation_tolerance'] and ds<=ctx['scale_tolerance'],'Supported world channels mismatch for '+n+' at tick '+str(d['ticks'][index]))
+  _require(dp<=ctx['position_tolerance'] and da<=ctx['rotation_tolerance'] and ds<=ctx['scale_tolerance'],'Supported world channels mismatch for %s at tick %d (%.6f cm, %.6f degrees, %.6f scale).'%(n,d['ticks'][index],dp,da,ds))
  for n in d.get('zero_parents',[]):
   value=_local_value_data(ctx['rig'],n);stats['parents_zero_samples_checked']+=1
   _require(max(abs(v) for v in value[:6])<.0001,'Parent local CONTROL VALUE is not zero: '+n)
@@ -847,7 +1024,7 @@ def _verify_sample(ctx,index):
    if n.lower() in set(ctx.get('excluded_reference_bones',['root'])):continue
    value=_transform_data(ctx['component'].get_socket_transform(n,unreal.RelativeTransformSpace.RTS_WORLD));dp,da,ds=_delta(values[index],value)
    stats['bone_samples_checked']+=1;stats['max_bone_position_error_cm']=max(stats['max_bone_position_error_cm'],dp);stats['max_bone_rotation_error_degrees']=max(stats['max_bone_rotation_error_degrees'],da)
-   _require(dp<=ctx['position_tolerance'] and da<=ctx['rotation_tolerance'] and ds<=ctx['scale_tolerance'],('Pose cleanup requires the captured FK pose; return to the saved frame or Save again. Changed joint: ' if d.get('mode')=='Pose' else 'Physical body joint world motion changed: ')+n+' at tick '+str(d['ticks'][index]))
+   _require(dp<=ctx['bone_position_tolerance'] and da<=ctx['bone_rotation_tolerance'] and ds<=ctx['scale_tolerance'],('Pose cleanup requires the captured FK pose; return to the saved frame or Save again. Changed joint: ' if d.get('mode')=='Pose' else 'Physical body joint world motion changed: ')+('%s at tick %d (%.6f cm, %.6f degrees, %.6f scale).'%(n,d['ticks'][index],dp,da,ds)))
 
 
 def select_controls(cache_asset,rig=None):
@@ -887,9 +1064,10 @@ def delete_capture(cache_asset):
  return {'removed_attachments':len(attachments),'cache_asset':_path(asset),'cache_retained':True,'source_animation_unchanged':True,'message':'Removed helper attachment. Saved capture remains available; Undo restores the attachment.'}
 
 
-def apply_sync(cache_asset,rig=None,destination_section=None,position_tolerance_cm=.01,rotation_tolerance_degrees=.01,scale_tolerance=.0001,evaluator=None,**options):
+def apply_sync(cache_asset,rig=None,destination_section=None,position_tolerance_cm=None,rotation_tolerance_degrees=None,scale_tolerance=.0001,evaluator=None,**options):
  ctx=_apply_context(cache_asset,rig,destination_section,position_tolerance_cm,rotation_tolerance_degrees,scale_tolerance,**options);ctx['evaluator']=evaluator
  try:
+  if ctx['layer_sections']:return _run_layered_apply(ctx)
   for i,tick in enumerate(ctx['data']['ticks']):_evaluate(tick,evaluator);_sample_component(ctx,i)
   _write_apply(ctx)
   for i,tick in enumerate(ctx['data']['ticks']):_evaluate(tick,evaluator);_verify_sample(ctx,i)
