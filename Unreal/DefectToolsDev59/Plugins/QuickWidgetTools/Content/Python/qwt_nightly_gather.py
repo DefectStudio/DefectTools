@@ -10,7 +10,10 @@ import tempfile
 
 RECEIPT_NAME = "QuickWidgetToolsLastGatherMP4.json"
 _FIELDS = {"sequence", "shot", "path", "size", "mtime_ns"}
-_RETRY = "Run Gather Show MP4 first."
+
+
+def _retry(sequence):
+    return f"Run Gather Seq MP4 for {sequence} first." if sequence else "Run Gather Show MP4 first."
 
 
 def new_folder(output, name):
@@ -37,7 +40,7 @@ def copied_file(sequence, shot, destination):
                 size=info.st_size, mtime_ns=info.st_mtime_ns)
 
 
-def save(receipt, show, folder, rows):
+def save(receipt, show, folder, rows, sequence=None):
     """Replace on the same volume only after flushing the entire successful batch."""
     receipt.parent.mkdir(parents=True, exist_ok=True)
     pending = None
@@ -45,7 +48,10 @@ def save(receipt, show, folder, rows):
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=receipt.parent,
                                         prefix=receipt.name + ".", delete=False) as handle:
             pending = Path(handle.name)
-            json.dump(dict(show=show, folder=str(Path(folder).absolute()), rows=rows), handle)
+            batch = dict(show=show, folder=str(Path(folder).absolute()), rows=rows)
+            if sequence is not None:
+                batch["sequence"] = sequence
+            json.dump(batch, handle)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(pending, receipt)
@@ -54,54 +60,64 @@ def save(receipt, show, folder, rows):
             pending.unlink(missing_ok=True)
 
 
-def read(receipt, show):
+def read(receipt, show, sequence=None):
+    retry = _retry(sequence)
     try:
         data = json.loads(receipt.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        raise ValueError(_RETRY) from None
+        raise ValueError(retry) from None
     except (OSError, ValueError) as exc:
-        raise ValueError(f"Cannot read the last gather. {_RETRY}") from exc
-    if (not isinstance(data, dict) or set(data) != {"show", "folder", "rows"}
+        raise ValueError(f"Cannot read the last gather. {retry}") from exc
+    fields = {"show", "folder", "rows"}
+    if sequence is not None:
+        fields.add("sequence")
+    if (not isinstance(data, dict) or set(data) != fields or data.get("sequence") != sequence
             or data["show"] != show or not isinstance(data["folder"], str)
             or not isinstance(data["rows"], list) or not data["rows"]):
-        raise ValueError(f"No valid MP4 gather for {show}. {_RETRY}")
+        raise ValueError(f"No valid MP4 gather for {show}. {retry}")
     return data
 
 
-def checked_rows(data, output_root):
-    """Check exact receipt entries only. Never enumerate a previous dump folder."""
-    output_root = Path(output_root).absolute()
+def checked_rows(data, output_root, sequence=None, *, verify_files=True):
+    """Check exact receipt entries only. Dailies validates scope without accessing media."""
+    retry = _retry(sequence)
+    root = Path(output_root).absolute()
+    destination = root / sequence if sequence else root
     folder = Path(data["folder"])
-    if (folder.parent != output_root / "_output"
+    if (data.get("sequence") != sequence or folder.parent != destination / "_output"
             or not re.fullmatch(r"[0-9]{8}_[0-9]{4}_heroMP4s(?:_[0-9]+)?", folder.name)):
-        raise ValueError(f"The gather does not belong to this project's output path. {_RETRY}")
-    try:
-        expected = output_root.resolve(strict=True) / "_output" / folder.name
-        if not folder.is_dir() or folder.resolve(strict=True) != expected:
-            raise ValueError(f"MP4 gather folder is missing or redirected. {_RETRY}")
-    except OSError as exc:
-        raise ValueError(f"Cannot access the MP4 gather folder. {_RETRY}") from exc
+        raise ValueError(f"The gather does not belong to this project's output path. {retry}")
+    if verify_files:
+        try:
+            expected = root.resolve(strict=True) / folder.relative_to(root)
+            if not folder.is_dir() or folder.resolve(strict=True) != expected:
+                raise ValueError(f"MP4 gather folder is missing or redirected. {retry}")
+        except OSError as exc:
+            raise ValueError(f"Cannot access the MP4 gather folder. {retry}") from exc
 
     shots, paths = set(), set()
     for row in data["rows"]:
         if (not isinstance(row, dict) or set(row) != _FIELDS
                 or any(not isinstance(row[k], str) for k in ("path", "sequence", "shot"))
-                or type(row["size"]) is not int or type(row["mtime_ns"]) is not int):
-            raise ValueError(f"Invalid MP4 receipt. {_RETRY}")
-        shot, sequence = row["shot"].upper(), row["sequence"].upper()
+                or type(row["size"]) is not int or row["size"] <= 0 or type(row["mtime_ns"]) is not int):
+            raise ValueError(f"Invalid MP4 receipt. {retry}")
+        shot, row_sequence = row["shot"].upper(), row["sequence"].upper()
         path = Path(row["path"])
         if (not re.fullmatch(r"[A-Z0-9]{3}_[0-9]{3}_[0-9]{4,}", shot)
-                or shot.split("_", 1)[0] != sequence or sequence == "ZZZ"
+                or shot.split("_", 1)[0] != row_sequence or row_sequence == "ZZZ"
+                or (sequence is not None and row_sequence != sequence)
                 or path.parent != folder or path.suffix.lower() != ".mp4"
                 or "beauty" not in path.name.lower() or ":" in path.name):
-            raise ValueError(f"Unexpected MP4 entry for {shot}. {_RETRY}")
+            raise ValueError(f"Unexpected MP4 entry for {shot}. {retry}")
         if shot in shots or path in paths:
-            raise ValueError(f"Duplicate shot or MP4 in the gather for {shot}. {_RETRY}")
+            raise ValueError(f"Duplicate shot or MP4 in the gather for {shot}. {retry}")
         shots.add(shot)
         paths.add(path)
+        if not verify_files:
+            continue
         try:
             if copied_file(row["sequence"], row["shot"], path) != row:
                 raise ValueError("File changed")
         except (OSError, ValueError) as exc:
-            raise ValueError(f"Gathered MP4 missing or changed for {shot}. {_RETRY}") from exc
+            raise ValueError(f"Gathered MP4 missing or changed for {shot}. {retry}") from exc
     return data["rows"]

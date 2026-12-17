@@ -10,7 +10,7 @@ import qwt_nightly_list as review
 import qwt_nightly_media as media
 from qwt_nightly_backend import (
     _OMITTED, _hierarchy, _id, _index, _key, _one, _project, _query_id,
-    _source_key, _status, _unreal_shots, _warning,
+    _comment_start, _sequence_scope, _source_key, _status, _unreal_shots, _warning,
 )
 
 
@@ -34,33 +34,39 @@ class Entry:
         return self.row["order"], self.row["sequence"], int(name.rsplit("_", 1)[1]), name
 
 
-def _title(folder):
+def _title(folder, scope):
     match = _BATCH.fullmatch(folder)
     if not match:
         raise ValueError("Expected a timestamped Nightly gather. Check the last MP4 publish.")
     day, time, suffix = match.groups()
-    return f"Nightly Review - {day} - {time}" + (f" - {suffix}" if suffix else "")
+    label = f"{scope} - " if scope else ""
+    return f"Nightly Review - {label}{day} - {time}" + (f" - {suffix}" if suffix else "")
 
 
-def _batch(session, pid, request):
+def _batch(session, pid, request, scope):
     """Use the exact local selection when present. A missing file on disk is irrelevant."""
+    marker = _comment_start(scope)
     if request.get("folder") is None:
         # For a workstation without a gather, take the newest published batch.
         # Never fill holes in a review with other nights' versions.
+        # Exactly YYYYMMDD_HHMM_ before "heroMP4s". A show lookup must
+        # not select a more recent "Nightly | TOR | ..." as its latest batch.
+        pattern = marker + "_" * 14 + "heroMP4s% | %"
         found = session.query(
             'select id,comment from AssetVersion '
             f'where project_id is "{pid}" and asset.name is "Nightly" and task.name is "Nightly" '
-            'and is_published is true and comment like "Nightly | %_heroMP4s% | %" '
+            f'and is_published is true and comment like "{pattern}" '
             'order by date desc limit 1').all()
         if not found:
-            raise ValueError("No published Nightly batches in this project. Use Publish to Ftrack first.")
-        parts = found[0]["comment"].split(" | ", 2)
-        if len(parts) != 3 or parts[0] != "Nightly":
+            raise ValueError(f"No published Nightly batches for {scope or 'this show'}. Publish first.")
+        comment = found[0]["comment"]
+        folder, _, filename = comment[len(marker):].partition(" | ")
+        if not comment.startswith(marker) or not filename:
             raise ValueError("The latest Nightly is missing its gather reference.")
-        return parts[1], _title(parts[1]), None
+        return folder, _title(folder, scope), None
 
     folder = Path(request["folder"])
-    title = _title(folder.name)
+    title = _title(folder.name, scope)
     expected = {}
     for row in request["rows"]:
         key = _source_key(row)
@@ -69,15 +75,15 @@ def _batch(session, pid, request):
         path = Path(row["path"])
         if (key in expected or path.parent != folder or path.suffix.casefold() != ".mp4"
                 or "beauty" not in path.name.casefold() or type(row["size"]) is not int or row["size"] <= 0):
-            raise ValueError("Invalid or duplicate MP4 in the last gather. Check Gather Show MP4.")
-        expected[key] = (f"Nightly | {folder.name} | {path.name}", row["size"])
+            raise ValueError("Invalid or duplicate MP4 in the last gather. Gather again.")
+        expected[key] = (f"{marker}{folder.name} | {path.name}", row["size"])
     if not expected:
         raise ValueError("The last gather contains no eligible MP4s.")
     return folder.name, title, expected
 
 
-def _versions(session, pid, folder):
-    prefix = f"Nightly | {folder} | "
+def _versions(session, pid, folder, scope):
+    prefix = f"{_comment_start(scope)}{folder} | "
     versions = session.query(
         'select id,version,comment,is_published,thumbnail_id,asset.id,asset.name,asset.type.name,'
         'asset.parent.id,task_id,task.id,task.name,task.parent_id,components.id,components.name,'
@@ -104,9 +110,9 @@ def _review_component(version, shot, expected):
     return parts[0] if media._is_server_media(parts[0], {"size": size}) else None
 
 
-def _select(session, project, source, folder, expected, skipped, cancel):
-    groups, shots = _hierarchy(session, project, include_order=False)
-    versions = _versions(session, _query_id(project), folder)
+def _select(session, project, source, folder, expected, skipped, cancel, scope):
+    groups, shots = _hierarchy(session, project, include_order=False, scope=scope)
+    versions = _versions(session, _query_id(project), folder, scope)
     entries = []
     for key, row in sorted(source.items()):
         if cancel():
@@ -145,24 +151,26 @@ def execute(session, request, progress, cancel):
         raise ValueError("Unknown Dailies action.")
     if cancel():
         return _stopped()
+    scope = _sequence_scope(request)
     skipped = []
     source = _unreal_shots(request["shots"], skipped)
     progress(0, 3, "Matching published Nightlies to active Unreal shots")
     project = _project(session, request)
-    folder, title, expected = _batch(session, _query_id(project), request)
-    entries = _select(session, project, source, folder, expected, skipped, cancel)
+    folder, title, expected = _batch(session, _query_id(project), request, scope)
+    entries = _select(session, project, source, folder, expected, skipped, cancel, scope)
     if cancel():
         return _stopped()
     warnings = sorted(_warning(w) for w in request.get("warnings", []))
     details = [f'{e.row["order"]}  {e.row["shot"]}  Nightly v{e.version["version"]}' for e in entries]
     details += skipped + warnings
     if not entries:
-        return dict(summary=f"{title}\nNo matching published versions. Check Publish to Ftrack first.",
+        button = f"Publish Seq Ftrack for {scope}" if scope else "Publish Show Ftrack"
+        return dict(summary=f"{title}\nNo matching published versions. Run {button} first.",
                     details=details, eligible=0, ok=False, cancelled=False)
     progress(1, 3, "Checking the review list and version shot order")
     plan = review.plan(session, project, title, entries)
     source_label = "Last Unreal gather" if expected is not None else "Latest published Ftrack batch"
-    snapshot = [session.api_user, session.server_url, request["show"], folder, source_label,
+    snapshot = [session.api_user, session.server_url, request["show"], scope, folder, source_label,
                 [e.identity() for e in entries], skipped, warnings, plan.identity()]
     token = hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode("utf-8")).hexdigest()
     action = "Create" if plan.existing is None else "Use existing"

@@ -1,4 +1,3 @@
-import importlib
 import os
 from datetime import datetime
 from pathlib import Path
@@ -9,10 +8,6 @@ import build_active_beauty_mp4_dump as active_beauty
 import get_sequences
 import qwt_nightly_gather as receipt
 import shot_manifest_validation as validation
-
-# Reload the source helper module so Execute Python Script picks up edits
-# without requiring an Unreal restart.
-importlib.reload(active_beauty)
 
 
 LOG_PREFIX = "[GatherShowActiveBeautyMp4s]"
@@ -111,7 +106,8 @@ def _normalize_show_sequences_output_root(output_root, sequence_names):
             f"OutputPath appears to point at a show _output folder. "
             f"Using parent as show sequences root: {show_sequences_root}"
         )
-        return os.path.normpath(show_sequences_root)
+        normalized_root = os.path.normpath(show_sequences_root)
+        base_name_upper = os.path.basename(normalized_root).upper()
 
     clean_sequence_names = set(_coerce_sequence_names(sequence_names))
     if base_name_upper in clean_sequence_names:
@@ -125,9 +121,26 @@ def _normalize_show_sequences_output_root(output_root, sequence_names):
     return normalized_root
 
 
-def _receipt_path():
+def _sequence_id(sequence):
+    name = validation.sequence_id(sequence)
+    if name in EXCLUDED_SEQUENCE_NAMES:
+        raise ValueError(f"{name} is excluded from gathering, publishing and Dailies.")
+    return name
+
+
+def _scope(show, sequence):
+    # Only enumerate sequence holders here. Shot assets are loaded later for the
+    # selected sequence alone. Use the full holder list to normalize OutputPath.
+    names = get_sequences.run(show)
+    if sequence is not None and sequence not in {name.upper() for name in names}:
+        raise ValueError(f"Sequence {sequence} is missing from {show}. Check the sequence holder.")
+    return _coerce_sequence_names(names)
+
+
+def _receipt_path(sequence=None):
     settings = unreal.Paths.convert_relative_path_to_full(active_beauty._get_settings_file_path())
-    return Path(settings).with_name(receipt.RECEIPT_NAME)
+    name = receipt.RECEIPT_NAME if sequence is None else f"QuickWidgetToolsLastGatherMP4_{_sequence_id(sequence)}.json"
+    return Path(settings).with_name(name)
 
 
 def _shot_state(show, sequence, shot, warnings=None):
@@ -173,34 +186,47 @@ def _live_shots(show, sequences, warnings):
     return shots
 
 
-def dailies_input():
+def dailies_input(sequence=None):
     """Read Unreal state on the game thread. Local media need not still be online."""
     show = active_beauty._find_current_show_name()
     if not show:
         raise ValueError("Initialize this Unreal project before creating Dailies.")
     warnings = []
-    sequences = _coerce_sequence_names(get_sequences.run(show))
-    current = _live_shots(show, sequences, warnings)
+    sequence = _sequence_id(sequence) if sequence is not None else None
+    names = _scope(show, sequence)
+    current = _live_shots(show, [sequence] if sequence else names, warnings)
     if not any(shot["active"] for shot in current.values()):
         raise ValueError("No active shot data found. Check the Unreal shot data assets.")
-    path = _receipt_path()
-    batch = receipt.read(path, show) if path.exists() else dict(folder=None, rows=[])
-    return dict(show=show, folder=batch["folder"], rows=batch["rows"],
-                shots=list(current.values()), warnings=warnings)
+    path = _receipt_path(sequence)
+    batch = receipt.read(path, show, sequence) if path.exists() else dict(folder=None, rows=[])
+    request = dict(show=show, folder=batch["folder"], rows=batch["rows"],
+                   shots=list(current.values()), warnings=warnings)
+    if sequence:
+        request["sequence"] = sequence
+        if batch["folder"] is not None:
+            output = active_beauty._get_saved_output_root()
+            if not output:
+                raise ValueError("Check this project's OutputPath before creating sequence Dailies.")
+            root = _normalize_show_sequences_output_root(output, names)
+            receipt.checked_rows(batch, root, sequence, verify_files=False)
+    return request
 
 
-def nightly_input():
+def nightly_input(sequence=None):
     """Call on the editor game thread before preview and again before confirmation."""
+    sequence = _sequence_id(sequence) if sequence is not None else None
+    button = f"Gather Seq MP4 for {sequence}" if sequence else "Gather Show MP4"
     show = active_beauty._find_current_show_name()
     if not show:
-        raise ValueError("Initialize this Unreal project and run Gather Show MP4 first.")
-    data = receipt.read(_receipt_path(), show)
-    sequences = _coerce_sequence_names(get_sequences.run(show))
+        raise ValueError(f"Initialize this Unreal project and run {button} first.")
+    data = receipt.read(_receipt_path(sequence), show, sequence)
+    names = _scope(show, sequence)
+    sequences = [sequence] if sequence else names
     output = active_beauty._get_saved_output_root()
     if not output or not sequences:
-        raise ValueError("Check this project's OutputPath and Unreal sequence folders. Run Gather Show MP4 first.")
-    root = _normalize_show_sequences_output_root(output, sequences)
-    copied = receipt.checked_rows(data, root)
+        raise ValueError(f"Check this project's OutputPath and Unreal sequence folders. Run {button} first.")
+    root = _normalize_show_sequences_output_root(output, names)
+    copied = receipt.checked_rows(data, root, sequence)
 
     warnings = []
     current = _live_shots(show, sequences, warnings)
@@ -212,13 +238,16 @@ def nightly_input():
         else:
             warnings.append(f"Skipping {row['shot']} MP4. The shot is inactive, missing or invalid in Unreal.")
     if not rows:
-        raise ValueError("No gathered shots are still active and valid. Check the Output Log and run Gather Show MP4 again.")
+        raise ValueError(f"No gathered shots are still active and valid. Check the Output Log and run {button} again.")
     included = {row["shot"].upper() for row in rows}
     for key, shot in current.items():
         if shot["active"] and key not in included:
             warnings.append(f"{shot['shot']} is active but has no MP4 in this gather.")
     shots = sorted(current.values(), key=lambda item: (item["order"], item["shot"]))
-    return dict(show=show, folder=data["folder"], shots=shots, rows=rows, warnings=warnings)
+    request = dict(show=show, folder=data["folder"], shots=shots, rows=rows, warnings=warnings)
+    if sequence:
+        request["sequence"] = sequence
+    return request
 
 
 def _get_active_shot_rows(show_name, sequence_name):
@@ -342,18 +371,20 @@ def _build_prefixed_file_name(file_name, shot_order_number):
     return f"{shot_order_number:03d}_{file_name}"
 
 
-def _build_unique_dest_path(dump_folder, file_name, sequence_name, shot_name):
+def _build_unique_dest_path(dump_folder, file_name, shot_name):
     """
-    Keep the requested filename unless there is a collision in the show-level dump folder.
+    Keep the requested filename unless there is a collision in the gather folder.
     Shot filenames should usually already be unique because they include the sequence prefix.
     """
     dest_path = os.path.join(dump_folder, file_name)
     if not os.path.exists(dest_path):
         return dest_path
 
-    stem, ext = os.path.splitext(file_name)
+    # Duplicate order numbers and generic filenames must retain the order prefix.
+    order, _, original = file_name.partition("_")
+    stem, ext = os.path.splitext(original)
 
-    prefixed_name = f"{sequence_name}_{shot_name}_{file_name}"
+    prefixed_name = f"{order}_{shot_name}_{original}"
     prefixed_path = os.path.join(dump_folder, prefixed_name)
     if not os.path.exists(prefixed_path):
         _log_warning(f"Destination exists. Using unique name: {prefixed_name}")
@@ -361,7 +392,7 @@ def _build_unique_dest_path(dump_folder, file_name, sequence_name, shot_name):
 
     index = 2
     while True:
-        numbered_name = f"{sequence_name}_{shot_name}_{stem}_{index}{ext}"
+        numbered_name = f"{order}_{shot_name}_{stem}_{index}{ext}"
         numbered_path = os.path.join(dump_folder, numbered_name)
         if not os.path.exists(numbered_path):
             _log_warning(f"Destination exists. Using unique name: {numbered_name}")
@@ -417,6 +448,20 @@ def run(sequence_names, extension_type="mp4"):
     Example output:
         F:/Defect Dropbox/defect/s3bishop/sequences/_output/20260707_0906_heroMOVs
     """
+    return _gather(sequence_names, extension_type)
+
+
+def run_sequence(sequence_name):
+    """Gather ordered MP4s into <sequences>/<SEQ>/_output for this sequence only."""
+    try:
+        sequence = _sequence_id(sequence_name)
+    except ValueError as exc:
+        _log_error(str(exc))
+        return ""
+    return _gather([sequence], "mp4", sequence)
+
+
+def _gather(sequence_names, extension_type, sequence=None):
     _log("----- run() called -----")
     _log(f"Raw sequence_names: {sequence_names!r}")
     _log(f"Raw extension_type: {extension_type!r}")
@@ -424,7 +469,7 @@ def run(sequence_names, extension_type="mp4"):
     # A fresh request, including MOV or a failed gather, supersedes prior
     # MP4 eligibility. Never publish a previous batch after a failed copy.
     try:
-        receipt_path = _receipt_path()
+        receipt_path = _receipt_path(sequence)
         receipt_path.unlink(missing_ok=True)
     except OSError as exc:
         _log_error(f"Cannot clear the previous MP4 gather receipt: {exc}")
@@ -447,25 +492,13 @@ def run(sequence_names, extension_type="mp4"):
     if not output_root:
         return ""
 
-    show_sequences_output_root = _normalize_show_sequences_output_root(
-        output_root,
-        clean_sequence_names,
-    )
-    _log(f"Show sequences output root: {show_sequences_output_root}")
-
-    show_dump_root = active_beauty._ensure_directory(
-        os.path.join(show_sequences_output_root, "_output")
-    )
-
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M")
-    extension_label = clean_extension_type.upper()
     try:
-        dump_folder = receipt.new_folder(show_dump_root, f"{timestamp}_hero{extension_label}s")
-    except (OSError, ValueError) as exc:
-        _log_error(f"Cannot create the show gather folder: {exc}")
+        names = _scope(show_name, sequence) if sequence else clean_sequence_names
+        show_sequences_output_root = _normalize_show_sequences_output_root(output_root, names)
+    except ValueError as exc:
+        _log_error(str(exc))
         return ""
-
-    _log(f"Show dump folder: {dump_folder}")
+    _log(f"Show sequences output root: {show_sequences_output_root}")
 
     copied_count = 0
     total_active_shot_count = 0
@@ -508,6 +541,24 @@ def run(sequence_names, extension_type="mp4"):
         )
     )
 
+    if sequence and not active_shot_rows:
+        _log_warning(f"No active shots found for {sequence}. Nothing to copy.")
+        return ""
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M")
+    extension_label = clean_extension_type.upper()
+    try:
+        target = Path(show_sequences_output_root)
+        if sequence:
+            if (target / sequence).resolve() != target.resolve() / sequence:
+                raise ValueError(f"Sequence {sequence} redirects outside the configured output path.")
+            target = target / sequence
+        output = active_beauty._ensure_directory(str(target / "_output"))
+        dump_folder = receipt.new_folder(output, f"{timestamp}_hero{extension_label}s")
+    except (OSError, ValueError) as exc:
+        _log_error(f"Cannot create the gather folder: {exc}")
+        return ""
+    _log(f"Gather folder: {dump_folder}")
+
     for shot_row in active_shot_rows:
         clean_sequence_name = shot_row["sequence_name"]
         shot_name = shot_row["shot_name"]
@@ -545,7 +596,6 @@ def run(sequence_names, extension_type="mp4"):
         dest_path = _build_unique_dest_path(
             dump_folder,
             ordered_file_name,
-            clean_sequence_name,
             shot_name,
         )
 
@@ -569,7 +619,7 @@ def run(sequence_names, extension_type="mp4"):
     _log(f"Missing output folders: {missing_output_folders}")
     _log(f"Missing beauty {clean_extension_type}s: {missing_beauty_files}")
     _log(f"Copied files: {copied_files}")
-    _log(f"Final show dump folder: {dump_folder}")
+    _log(f"Final dump folder: {dump_folder}")
     _log("==================================================")
 
     if copied_count == 0:
@@ -579,8 +629,9 @@ def run(sequence_names, extension_type="mp4"):
     final_dump_folder = os.path.normpath(dump_folder)
     if copied_rows:
         try:
-            receipt.save(receipt_path, show_name, final_dump_folder, copied_rows)
+            receipt.save(receipt_path, show_name, final_dump_folder, copied_rows, sequence)
         except OSError as exc:
             _log_error(f"MP4s gathered but unavailable for Nightly. Receipt save failed: {exc}")
-    _open_folder_in_file_browser(final_dump_folder)
+    if sequence is None:
+        _open_folder_in_file_browser(final_dump_folder)
     return final_dump_folder

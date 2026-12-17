@@ -8,7 +8,7 @@ from qwt_nightly_backend import _id, _key, _named, _one, _query_id
 
 
 _LABEL = "Shot Order Number"
-_TITLE = re.compile(r"Nightly Review - [0-9]{8} - [0-9]{4}(?: - [0-9]+)?")
+_TITLE = re.compile(r"Nightly Review - (?:(?!ZZZ)([A-Z0-9]{3}) - )?[0-9]{8} - [0-9]{4}(?: - [0-9]+)?")
 
 
 class Cancelled(RuntimeError):
@@ -106,8 +106,11 @@ class ListPlan:
 
 def plan(session, project, title, entries):
     """Read only. A same-name list must be a subset of the selected Nightlies."""
-    if not _TITLE.fullmatch(title):
+    match = _TITLE.fullmatch(title)
+    if not match:
         raise ValueError("Expected a timestamped Nightly Review title.")
+    if match[1] and any(e.row["sequence"] != match[1] for e in entries):
+        raise ValueError("The selected versions are outside this sequence review.")
     desired = _orders(entries)
     pid = _query_id(project)
     category = _named(session.query("select id,name from ListCategory").all(),

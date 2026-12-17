@@ -253,6 +253,154 @@ class GatherTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "output path"):
             self.g.nightly_input()
 
+    def test_sequence_blueprint_preserves_layout_and_orders_latest_beauty(self):
+        first = "TOR_000_0050"
+        self.add(first, True, 12)
+        self.add("TOR_000_0060", True, 9999)
+        self.add("TOR_000_0070", False, 10)
+        source = self.output / "TOR" / first / "lite" / "unreal" / "_output"
+        older = source / "hero_beauty.mp4"
+        os.utime(older, (1000, 1000))
+        latest = f"{first}_beauty_v018.mp4"
+        (source / latest).write_bytes(b"newer")
+        (source / "not_a_render.mp4").write_bytes(b"irrelevant")
+
+        folder = Path(self.g.active_beauty.run("tor"))
+        self.assertEqual(folder, self.output / "TOR" / "_output" / "20261216_2015_heroMP4s")
+        self.assertEqual({p.name for p in folder.iterdir()}, {"012_" + latest, "9999_hero_beauty.mp4"})
+        self.assertEqual((folder / ("012_" + latest)).read_bytes(), b"newer")
+        self.assertEqual(older.read_bytes(), b"dummy")
+        self.assertFalse(self.receipt.exists())
+        receipt = self.cfg / "QuickWidgetToolsLastGatherMP4_TOR.json"
+        saved = json.loads(receipt.read_text(encoding="utf-8"))
+        self.assertEqual(saved["sequence"], "TOR")
+        self.assertEqual([row["shot"] for row in saved["rows"]], [first, "TOR_000_0060"])
+        request = self.g.nightly_input("tor")
+        self.assertEqual(request["sequence"], "TOR")
+        self.assertEqual(request["rows"], saved["rows"])
+        self.assertTrue(any("TOR_001_0550" in w for w in request["warnings"]))
+        self.g._open_folder_in_file_browser.assert_called_once_with(str(folder))
+        self.g._open_folder_in_file_browser.reset_mock()
+        second = Path(self.g.active_beauty.run("TOR"))
+        self.assertEqual(second.name, folder.name + "_02")
+        self.assertEqual(self.g.nightly_input("TOR")["folder"], str(second))
+        self.g._open_folder_in_file_browser.assert_called_once_with(str(second))
+
+    def test_sequence_blueprint_does_not_open_explorer_without_copies(self):
+        self.assertEqual(self.g.active_beauty.run("TOR"), "")
+        with patch.object(self.g.active_beauty, "_safe_copy_file", return_value=False):
+            self.assertEqual(self.g.active_beauty.run("EVO"), "")
+        self.g._open_folder_in_file_browser.assert_not_called()
+
+    def test_sequence_destinations_handle_ties_and_configured_sequence_path(self):
+        self.set_output(self.output / "EVO" / "_output")
+        self.add("EVO_000_1100", True, 999)
+        folder = Path(self.g.run_sequence("EVO"))
+        self.assertEqual(folder.parent, self.output / "EVO" / "_output")
+        self.assertEqual({p.name for p in folder.iterdir()},
+                         {"999_hero_beauty.mp4", "999_EVO_000_1100_hero_beauty.mp4"})
+        self.assertEqual(len(self.g.nightly_input("EVO")["rows"]), 2)
+        self.assertEqual(self.g.dailies_input("EVO")["folder"], str(folder))
+
+    def test_sequence_and_show_receipts_are_independent(self):
+        self.add("TOR_000_0050", True, 12)
+        show = self.gather()
+        evo = self.g.run_sequence("EVO")
+        self.assertTrue(evo)
+        absent = self.g.dailies_input("TOR")
+        self.assertEqual(absent["sequence"], "TOR")
+        self.assertIsNone(absent["folder"])
+        self.assertEqual(absent["rows"], [])
+        with self.assertRaisesRegex(ValueError, "Gather Seq MP4 for TOR"):
+            self.g.nightly_input("TOR")
+        tor = self.g.run_sequence("TOR")
+        self.assertTrue(tor)
+
+        for reader in (self.g.nightly_input, self.g.dailies_input):
+            self.assertEqual(reader()["folder"], str(show))
+            self.assertNotIn("sequence", reader())
+            self.assertEqual(reader("EVO")["folder"], evo)
+            self.assertEqual(reader("TOR")["folder"], tor)
+
+        with patch.object(self.g.active_beauty, "_safe_copy_file", return_value=False):
+            self.assertEqual(self.g.run_sequence("EVO"), "")
+        with self.assertRaisesRegex(ValueError, "Gather Seq MP4 for EVO"):
+            self.g.nightly_input("EVO")
+        self.assertIsNone(self.g.dailies_input("EVO")["folder"])
+        self.assertEqual(self.g.nightly_input()["folder"], str(show))
+        self.assertTrue(self.g.run(["EVO"], "mov"))
+        self.assertFalse(self.receipt.exists())
+        self.assertEqual(self.g.nightly_input("TOR")["folder"], tor)
+
+    def test_sequence_reloads_only_selected_shot_assets(self):
+        new = self.add("EVO_002_1050", True, 1)
+        with patch.object(self.g.unreal, "load_asset", wraps=self.g.unreal.load_asset) as loaded:
+            self.assertTrue(self.g.run_sequence("evo"))
+            self.hero.props["IsActive"] = False
+            new.props["ShotOrderNumber"] = 9999
+            for reader in (self.g.nightly_input, self.g.dailies_input):
+                request = reader("EVO")
+                self.assertEqual(request["sequence"], "EVO")
+                self.assertEqual({r["shot"]: (r["active"], r["order"]) for r in request["shots"]},
+                                 {self.primary: (False, 999), self.duplicate_number: (False, 9999),
+                                  "EVO_002_1050": (True, 9999)})
+                self.assertFalse(any("TOR_" in w for w in request["warnings"]))
+            self.assertEqual([r["shot"] for r in self.g.nightly_input("EVO")["rows"]], ["EVO_002_1050"])
+            self.assertTrue(loaded.called)
+            self.assertTrue(all("/Sequences/EVO/" in c.args[0] for c in loaded.call_args_list))
+
+    def test_sequence_dailies_work_offline_but_publishing_requires_the_gather(self):
+        folder = Path(self.g.run_sequence("EVO"))
+        expected = self.g.nightly_input("EVO")
+        folder.rename(folder.with_name("moved-offline"))
+        with patch.object(self.g.receipt, "copied_file", side_effect=AssertionError("unexpected media check")):
+            request = self.g.dailies_input("EVO")
+        self.assertEqual(request["rows"], expected["rows"])
+        self.assertEqual(request["folder"], str(folder))
+        with self.assertRaisesRegex(ValueError, "Gather Seq MP4 for EVO"):
+            self.g.nightly_input("EVO")
+
+    def test_sequence_invalid_or_missing_selection_cannot_fall_back_to_show(self):
+        show = self.gather()
+        self.assertEqual(self.g.run_sequence(None), "")
+        for invalid in ("", "zzz", "ZZZ", "EVO/", "TOR ", "EV", "../", [], "PVP"):
+            with self.subTest(sequence=invalid):
+                self.assertEqual(self.g.run_sequence(invalid), "")
+                for reader in (self.g.nightly_input, self.g.dailies_input):
+                    with self.assertRaises(ValueError):
+                        reader(invalid)
+        self.assertEqual(self.g.nightly_input()["folder"], str(show))
+        self.assertTrue(self.g.run_sequence("EVO"))
+        del self.assets[self.asset_root + "/EVO/_sequenceholder"]
+        for reader in (self.g.nightly_input, self.g.dailies_input):
+            with self.assertRaisesRegex(ValueError, "Sequence EVO is missing"):
+                reader("EVO")
+
+    def test_sequence_rejects_misfiled_or_mixed_receipts_even_for_dailies(self):
+        show = self.gather()
+        self.assertTrue(self.g.run_sequence("EVO"))
+        receipt = self.g._receipt_path("EVO")
+        saved = json.loads(receipt.read_text(encoding="utf-8"))
+        row = saved["rows"][0]
+        for invalid in (
+            self.saved(),
+            dict(saved, show="other"),
+            dict(saved, sequence="TOR"),
+            dict(saved, folder=str(show)),
+            dict(saved, rows=[dict(row, path=str(show / Path(row["path"]).name))]),
+            dict(saved, rows=[dict(row, sequence="TOR", shot="TOR_000_0050")]),
+            dict(saved, rows=[dict(row, order=7)]),
+            dict(saved, rows=[row, row]),
+        ):
+            receipt.write_text(json.dumps(invalid), encoding="utf-8")
+            for reader in (self.g.nightly_input, self.g.dailies_input):
+                with self.assertRaisesRegex(ValueError, "Gather Seq MP4 for EVO"):
+                    reader("EVO")
+        self.replace(saved)
+        for reader in (self.g.nightly_input, self.g.dailies_input):
+            with self.assertRaisesRegex(ValueError, "Gather Show MP4 first"):
+                reader()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -81,6 +81,41 @@ def _source_key(item):
     return sequence.upper(), shot.upper()
 
 
+def _sequence_scope(request):
+    """Only an omitted sequence means show. Never widen an invalid selection."""
+    if "sequence" not in request:
+        return None
+    scope = request["sequence"]
+    if not isinstance(scope, str) or not re.fullmatch(r"[A-Z0-9]{3}", scope) or scope == "ZZZ":
+        raise ValueError("Select a valid sequence in the Rendering Tool.")
+    if request.get("folder") is None:
+        if request["action"] not in ("preview_dailies", "dailies") or request["rows"]:
+            raise ValueError(f"Gather {scope} MP4s before publishing.")
+    else:
+        folder = Path(request["folder"])
+        if (not folder.is_absolute() or ".." in folder.parts or not _FOLDER.fullmatch(folder.name)
+                or folder.parent.name != "_output" or folder.parent.parent.name.upper() != scope):
+            raise ValueError(f"Expected the timestamped gather in {scope}/_output. Gather again.")
+        for row in request["rows"]:
+            path = Path(row["path"])
+            # A generic beauty filename is valid, but an explicit shot code
+            # must never route another shot's media to this Nightly.
+            name = re.match(r"(?:[0-9]+_)?(" + _SHOT.pattern + r")(?![0-9])", path.name)
+            if path.parent != folder or (name and name[1].upper() != row["shot"].upper()):
+                raise ValueError(f"Unexpected MP4 in the {scope} gather. Gather again.")
+    for records in (request["shots"], request["rows"]):
+        for item in records:
+            key = _source_key(item)
+            if key is None or key[0] != scope:
+                raise ValueError(f"Shot outside the selected sequence {scope}. Gather again.")
+    return scope
+
+
+def _comment_start(scope):
+    # Separate retry and review identities, even for gathers in the same minute.
+    return f"Nightly | {scope} | " if scope else "Nightly | "
+
+
 def _check_file(row):
     path = Path(row["path"])
     try:
@@ -109,7 +144,7 @@ def _unreal_shots(records, skipped):
     return shots
 
 
-def _batch(request):
+def _batch(request, scope):
     folder = Path(request["folder"])
     if not folder.is_absolute() or not _FOLDER.fullmatch(folder.name):
         raise ValueError("Choose a timestamped Gather Show MP4 folder.")
@@ -130,7 +165,7 @@ def _batch(request):
             raise ValueError(f"{key[1]} has an invalid or duplicate MP4 receipt. Gather again.")
         _check_file(row)
         rows[key] = dict(path=str(path), size=row["size"], mtime_ns=row["mtime_ns"],
-                         comment=f"Nightly | {folder.name} | {path.name}")
+                         comment=f"{_comment_start(scope)}{folder.name} | {path.name}")
         paths.add(path)
     return shots, rows, skipped
 
@@ -196,7 +231,7 @@ class Entry:
         return f'{self.row["sequence"]} / {self.row["shot"]} — ' + ", ".join(changes)
 
 
-def _hierarchy(session, project, include_order=True):
+def _hierarchy(session, project, include_order=True, scope=None):
     pid = _query_id(project)
 
     def query(fields, where=""):
@@ -208,29 +243,42 @@ def _hierarchy(session, project, include_order=True):
     sequences = query("id,name,parent_id from Sequence", f' and parent_id is "{rid}"')
     groups = _index((s for s in sequences if s["parent_id"] == rid), lambda s: _key(s["name"]))
     fields = "id,name,parent_id,status.name" + (",custom_attributes" if include_order else "")
-    shots = _index(query(fields + " from Shot"),
+    where = ""
+    if scope:
+        sequence = _one(groups[_key(scope)], f"Sequences / {scope}", True)
+        if sequence is None:
+            return groups, defaultdict(list)
+        where = f' and parent_id is "{_query_id(sequence)}"'
+    shots = _index(query(fields + " from Shot", where),
                    lambda s: (s["parent_id"], _key(s["name"])))
     return groups, shots
 
 
-def _prepare(session, project, folder, source, rows, skipped, progress, cancel):
+def _prepare(session, project, folder, source, rows, skipped, progress, cancel, scope):
     pid = _query_id(project)
 
     def query(fields, where=""):
         return session.query(f'select {fields} where project_id is "{pid}"{where}').all()
 
-    groups, shots = _hierarchy(session, project)
-    tasks = _index(query("id,name,parent_id,status.name,status_id,type_id from Task", ' and name is "Nightly"'),
+    groups, shots = _hierarchy(session, project, scope=scope)
+    where = ""
+    if scope:
+        if not groups[_key(scope)]:
+            skipped.extend(f"{name} — missing Sequences / {scope} in Ftrack." for _, name in sorted(source))
+            return []
+        where = f' and parent.parent_id is "{_query_id(groups[_key(scope)][0])}"'
+    tasks = _index(query("id,name,parent_id,status.name,status_id,type_id from Task",
+                         ' and name is "Nightly"' + where),
                    lambda t: (t["parent_id"], _key(t["name"])))
     assets = _index(session.query(
         'select id,name,parent.id,type_id from Asset where '
-        f'parent.project_id is "{pid}" and name is "Nightly"').all(),
+        f'parent.project_id is "{pid}" and name is "Nightly"{where}').all(),
         lambda a: (_id(a["parent"]), _key(a["name"])))
     versions = _index(query(
         "id,asset.id,task_id,version,is_published,comment,thumbnail_id,components.id,"
         "components.name,components.size,components.metadata,"
         "components.component_locations.location.name from AssetVersion",
-        f' and asset.name is "Nightly" and comment like "Nightly | {folder.name} | %"'),
+        f' and asset.name is "Nightly" and comment like "{_comment_start(scope)}{folder.name} | %"'),
         lambda v: (_id(v["asset"]), v["comment"]))
 
     entries = []
@@ -413,13 +461,14 @@ def execute(session, request, progress, cancel):
     action = request["action"]
     if action not in {"preview", "publish"}:
         raise ValueError("Unknown Nightly action.")
-    source, rows, skipped = _batch(request)
+    scope = _sequence_scope(request)
+    source, rows, skipped = _batch(request, scope)
     if not rows:
         raise ValueError("No eligible active MP4s. Gather again. No metadata changes were made.")
     folder = Path(request["folder"])
     progress(0, len(source), "Checking Ftrack and existing Nightly versions")
     project = _project(session, request)
-    entries = _prepare(session, project, folder, source, rows, skipped, progress, cancel)
+    entries = _prepare(session, project, folder, source, rows, skipped, progress, cancel, scope)
     if cancel():
         return dict(summary="Cancelled before saving changes.", details=[], eligible=0,
                     cancelled=True, ok=False)
@@ -438,7 +487,7 @@ def execute(session, request, progress, cancel):
     options = _settings(session, project, entries)
     settings = {k: v if isinstance(v, str) else _id(v) for k, v in options.items()}
     who = session.api_user
-    snapshot = [who, session.server_url, _id(project), request["show"], str(folder),
+    snapshot = [who, session.server_url, _id(project), request["show"], scope, str(folder),
                 [source[k] for k in sorted(source)], [rows[k] for k in sorted(rows)],
                 [entry.identity() for entry in entries], settings, notes]
     token = hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode("utf-8")).hexdigest()
@@ -449,8 +498,9 @@ def execute(session, request, progress, cancel):
     restored = sum(e.change_status == "Not Started" and e.shot is not None for e in entries)
     tasks_reopened = sum(bool(e.revive_type) for e in videos)
     orders = sum(e.set_order for e in entries)
+    label = f" / {scope}" if scope else ""
     summary = (
-        f'{project["full_name"] or project["name"]} / Nightly  ·  {who}\n{folder.name}\n\n'
+        f'{project["full_name"] or project["name"]}{label} / Nightly  ·  {who}\n{folder.name}\n\n'
         f"Upload or resume  {len(videos) - ready}  ·  Reuse verified  {ready}\n"
         f"Create  {new_shots} shots  ·  {new_tasks} Nightly tasks\n"
         f"Shot order changes  {orders}  ·  Omit  {omissions}  ·  Reactivate  {restored}\n"

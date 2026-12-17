@@ -1,4 +1,4 @@
-"""WBP_03_RenderingTool > On Clicked (PublishToFtrackButton or CreateDailiesButton) > Execute Python Command.
+"""Rendering Tool > Seq or Show Publish and Dailies > On Clicked > Execute Python Command.
 
 All Unreal reads and UI changes happen on the game thread. The worker has
 its own Python and ftrack session. No API key crosses this interface.
@@ -19,7 +19,23 @@ import qwt_nightly_bridge as bridge
 _WIDGET = "/QuickWidgetTools/EditorWidgets/WBP_03_RenderingTool"
 _TITLE = "Publish to Ftrack"
 _DAILIES = "Create Dailies"
+_BUTTONS = {
+    "PublishToFtrackButton": (False, False),
+    "CreateDailiesButton": (True, False),
+    "PublishSequenceToFtrackButton": (False, True),
+    "CreateSequenceDailiesButton": (True, True),
+}
+_CONTROLS = (*_BUTTONS, "GatherSequenceMP4Button", "GatherhShowMP4Button", "Sequence_ComboBox")
 _job = None
+
+
+def _selected_sequence(widget):
+    # Read exactly the same live dropdown as GatherSequenceMP4, never a saved preference.
+    picker = widget.get_editor_property("Sequence_ComboBox")
+    name = str(picker.get_selected_option())
+    if picker.get_selected_index() < 0:
+        raise ValueError("Choose a production sequence in the Rendering Tool first.")
+    return gather._sequence_id(name)
 
 
 def _widget():
@@ -34,14 +50,16 @@ def _interpreter():
     return str(executable)
 
 
-def _request(dailies=False):
+def _request(dailies=False, sequence=None):
     settings = initialize_show.get_initialization_state()
     project = initialize_show.get_project_show_name()
     configured = (settings.get("show_name") or project).strip()
     config = Path(u.Paths.convert_relative_path_to_full(settings["settings_path"])).resolve().parent
     if not store.exists(config):
         raise ValueError("Open Quick Widget Tools > Publish > Initialize and use Test & Save first.")
-    data = gather.dailies_input() if dailies else gather.nightly_input()
+    data = gather.dailies_input(sequence) if dailies else gather.nightly_input(sequence)
+    if data.get("sequence") != sequence:
+        raise ValueError("The gather selection changed. Check the sequence and preview again.")
     if data["show"].casefold() != configured.casefold() or configured.casefold() != project.casefold():
         raise ValueError("The Unreal project, Initialize Project and the gather must refer to the same show.")
     return dict(data, config=str(config))
@@ -51,15 +69,17 @@ def _message(message, title=_TITLE):
     u.EditorDialog.show_message(title, message, u.AppMsgType.OK)
 
 
-def _confirm(summary):
-    prompt = (summary + "\n\nShot activity and order apply across the show, including shots without MP4s."
+def _confirm(summary, sequence=None):
+    scope = f"only to {sequence}" if sequence else "across the show"
+    prompt = (summary + f"\n\nShot activity and order apply {scope}, including shots without MP4s."
               "\nOnly gathered, active shots upload to Nightly."
               "\n\nSee Output Log for the per-shot plan. Apply these changes and publish?")
     return u.EditorDialog.show_message(_TITLE, prompt, u.AppMsgType.YES_NO, u.AppReturnType.NO) == u.AppReturnType.YES
 
 
-def _confirm_dailies(summary):
-    prompt = (summary + "\n\nOnly the internal list and version order will be saved."
+def _confirm_dailies(summary, sequence=None):
+    scope = f"{sequence} only" if sequence else "Full show"
+    prompt = (summary + f"\n\n{scope}. Save the internal list and version order."
               "\nNo uploads, invitations, or shot or task changes."
               "\n\nSee Output Log for the ordered versions. Save this review?")
     return u.EditorDialog.show_message(_DAILIES, prompt, u.AppMsgType.YES_NO, u.AppReturnType.NO) == u.AppReturnType.YES
@@ -90,21 +110,25 @@ def _background(executable, request, events, stop):
 
 
 class _Job:
-    def __init__(self, widget, dailies=False):
+    def __init__(self, widget, button_name, sequence):
         self.widget = widget
-        self.dailies = dailies
-        self.title = _DAILIES if dailies else _TITLE
-        self.preview = "preview_dailies" if dailies else "preview"
-        self.action = "dailies" if dailies else "publish"
-        publish = widget.get_editor_property("PublishToFtrackButton")
-        review = widget.get_editor_property("CreateDailiesButton")
-        self.button, self.other = (review, publish) if dailies else (publish, review)
-        self.other_enabled = self.other.get_is_enabled()
-        self.gather = widget.get_editor_property("GatherhShowMP4Button")
+        self.button_name = button_name
+        self.sequence = sequence
+        self.dailies, scoped = _BUTTONS[button_name]
+        if scoped != bool(sequence):
+            raise ValueError("The action does not match the selected sequence.")
+        self.title = (_DAILIES if self.dailies else _TITLE) + " / " + (sequence or "Show")
+        self.preview = "preview_dailies" if self.dailies else "preview"
+        self.action = "dailies" if self.dailies else "publish"
+        self.button = widget.get_editor_property(button_name)
+        self.paused = []
+        for name in _CONTROLS:
+            if name != button_name:
+                control = widget.get_editor_property(name)
+                self.paused.append((control, control.get_is_enabled()))
         self.caption = self.button.get_child_at(0)
         self.original = self.caption.get_text()
         self.hint = self.button.get_editor_property('tool_tip_text')
-        self.enabled = self.gather.get_is_enabled()
         self.handle = None
         self.events = queue.SimpleQueue()
         self.stop = threading.Event()
@@ -120,8 +144,8 @@ class _Job:
         self.stage = self.action if token else self.preview
         self.caption.set_text(f"Cancel {self.action}" if token else "Cancel preview")
         self.button.set_tool_tip_text("Click to stop after the current operation.")
-        self.other.set_is_enabled(False)
-        self.gather.set_is_enabled(False)
+        for control, _ in self.paused:
+            control.set_is_enabled(False)
         if self.handle is None:
             self.handle = u.register_slate_post_tick_callback(self.tick)
         payload = dict(request, action=self.stage)
@@ -146,8 +170,8 @@ class _Job:
         if self.visible():
             self.caption.set_text(self.original)
             self.button.set_tool_tip_text(self.hint)
-            self.gather.set_is_enabled(self.enabled)
-            self.other.set_is_enabled(self.other_enabled)
+            for control, enabled in self.paused:
+                control.set_is_enabled(enabled)
 
     def complete(self, result):
         for line in result.get("details", []):
@@ -161,10 +185,13 @@ class _Job:
             return
         if self.stage == self.preview and result.get("ok") and result.get("eligible") and result.get("token"):
             confirm = _confirm_dailies if self.dailies else _confirm
-            if confirm(summary) and self.visible() and not self.stop.is_set():
-                # Repeat the live data-asset read and revalidate the server plan
-                # with a fresh worker. Only an identical confirmed plan may write.
-                self.start(_request(self.dailies), result["token"])
+            if self.sequence and _selected_sequence(self.widget) != self.sequence:
+                raise ValueError("The selected sequence changed. Preview again.")
+            if confirm(summary, self.sequence) and self.visible() and not self.stop.is_set():
+                # Never let a selection change redirect a previously confirmed request.
+                if self.sequence and _selected_sequence(self.widget) != self.sequence:
+                    raise ValueError("The selected sequence changed. Preview again.")
+                self.start(_request(self.dailies, self.sequence), result["token"])
                 return
             self.finish()
             return
@@ -213,19 +240,21 @@ class _Job:
             self.busy = False
 
 
-def _start(dailies):
+def _start(button_name):
     """Allow only one job. Clicking its own progress button cancels it."""
     global _job
     if _job is not None:
-        if _job.dailies == dailies:
+        if _job.button_name == button_name:
             _job.cancel()
         return
+    dailies, scoped = _BUTTONS[button_name]
     try:
         widget = _widget()
         if not widget:
             return
-        request = _request(dailies)
-        _job = _Job(widget, dailies)
+        sequence = _selected_sequence(widget) if scoped else None
+        request = _request(dailies, sequence)
+        _job = _Job(widget, button_name, sequence)
         _job.start(request)
     except Exception as exc:
         if _job is not None:
@@ -236,8 +265,16 @@ def _start(dailies):
 
 
 def publish_to_ftrack():
-    _start(dailies=False)
+    _start("PublishToFtrackButton")
 
 
 def create_dailies():
-    _start(dailies=True)
+    _start("CreateDailiesButton")
+
+
+def publish_sequence_to_ftrack():
+    _start("PublishSequenceToFtrackButton")
+
+
+def create_sequence_dailies():
+    _start("CreateSequenceDailiesButton")
