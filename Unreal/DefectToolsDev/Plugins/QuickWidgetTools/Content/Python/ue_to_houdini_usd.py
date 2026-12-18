@@ -1,10 +1,13 @@
 """Export only selected cameras or characters over the focused shot range."""
 from datetime import date
 from getpass import getuser
+from hashlib import file_digest
 from pathlib import Path
+from shutil import copyfile
+from tempfile import TemporaryDirectory
 
 import unreal
-from pxr import Usd, UsdGeom
+from pxr import Sdf, Usd, UsdGeom, UsdShade
 
 ROOT = Path("D:/AI_Cache/UE_to_Houdini_USD")
 DEFAULT_OUTPUT_DIR = Path('G:\\DEFECT_Dropbox\\Defect Dropbox\\defect\\pvplaunch\\assets\\msc_usd_Exports\\_output')
@@ -115,6 +118,53 @@ def _validate_skeletal_materials(selected, targets):
                 )
 
 
+def _publish_character_stage(stage, final):
+    textures = final.with_name(final.stem + "_textures")
+    localized = {}
+    unreal_shaders = []
+    with TemporaryDirectory(dir=final.parent, prefix=".usd-") as staging_folder:
+        staging = Path(staging_folder)
+        for prim in stage.TraverseAll():
+            # The Houdini handoff uses the baked surface and the published texture files.
+            if prim.HasAuthoredAssetInfoKey("identifier"):
+                prim.ClearAssetInfoByKey("identifier")
+            if prim.HasProperty("outputs:unreal:surface"):
+                prim.RemoveProperty("outputs:unreal:surface")
+            if prim.HasAttribute("info:unreal:sourceAsset"):
+                unreal_shaders.append(prim.GetPath())
+                continue
+            shader = UsdShade.Shader(prim)
+            if not shader or shader.GetIdAttr().Get() != "UsdUVTexture":
+                continue
+            file_input = shader.GetInput("file")
+            asset = file_input.Get() if file_input else None
+            if not asset or not asset.path:
+                raise RuntimeError(f"No baked texture was authored for {prim.GetPath()}.")
+            source = Path(asset.resolvedPath or asset.path)
+            if source not in localized:
+                if not source.is_file():
+                    raise RuntimeError(f"Could not find baked texture {asset.path}.")
+                with source.open("rb") as stream:
+                    digest = file_digest(stream, "sha256").hexdigest()[:16]
+                # Keep textures referenced by an earlier export valid while publishing.
+                target = textures / f"{source.stem}_{digest}{source.suffix}"
+                if not target.is_file():
+                    textures.mkdir(exist_ok=True)
+                    staged_texture = staging / target.name
+                    copyfile(source, staged_texture)
+                    staged_texture.replace(target)
+                localized[source] = Sdf.AssetPath(f"./{textures.name}/{target.name}")
+            file_input.Set(localized[source])
+
+        for path in reversed(unreal_shaders):
+            stage.RemovePrim(path)
+
+        staged_usd = staging / final.name
+        if not stage.GetRootLayer().Export(str(staged_usd)):
+            raise RuntimeError("Could not write the final USD.")
+        staged_usd.replace(final)
+
+
 def _export(kind, output_dir=None):
     focused = SEQ.get_focused_level_sequence()
     if not focused:
@@ -133,6 +183,8 @@ def _export(kind, output_dir=None):
     output = output_root / f"{date.today():%Y-%m-%d}_{getuser()}"
     scratch = ROOT / "_work" / focused.get_name() / kind
     final = output / (focused.get_name() + "_" + kind + ".usd")
+    bake_materials = kind == "characters"
+    material_work = None
     try:
         # Make the focused shot the temporary root so spawnable IDs stay local.
         SEQ.open_level_sequence(focused)
@@ -145,6 +197,9 @@ def _export(kind, output_dir=None):
         actors.set_selected_level_actors(selected)
         output.mkdir(parents=True, exist_ok=True)
         scratch.mkdir(parents=True, exist_ok=True)
+        if bake_materials:
+            material_work = TemporaryDirectory(dir=scratch, ignore_cleanup_errors=True)
+            scratch = Path(material_work.name)
         rate = focused.get_display_rate()
         options = unreal.LevelSequenceExporterUsdOptions()
         options.level = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
@@ -165,7 +220,11 @@ def _export(kind, output_dir=None):
         level.asset_folder = unreal.DirectoryPath(path=str(scratch / "assets"))
         mesh = level.asset_options
         mesh.convert_skeletal_to_non_skeletal = True
-        mesh.bake_materials = False
+        mesh.bake_materials = bake_materials
+        if bake_materials:
+            baking = mesh.material_baking_options
+            baking.default_texture_size = unreal.IntPoint(1024, 1024)
+            mesh.material_baking_options = baking
         mesh.use_payload = False
         mesh.lowest_mesh_lod = 0
         mesh.highest_mesh_lod = 0
@@ -187,16 +246,17 @@ def _export(kind, output_dir=None):
         stage = Usd.Stage.Open(task.filename)
         if not stage:
             raise RuntimeError("Could not open the exported USD.")
-        # Edit one flattened layer so material removal also removes referenced specs.
-        stage = Usd.Stage.Open(stage.Flatten())
-        materials = [prim.GetPath() for prim in stage.Traverse()
-                     if prim.GetTypeName() in ("Material", "Shader")]
-        for path in reversed(materials):
-            stage.RemovePrim(path)
+        stage = Usd.Stage.Open(stage.Flatten(addSourceFileComment=False))
+        if not bake_materials:
+            materials = [prim.GetPath() for prim in stage.Traverse()
+                         if prim.GetTypeName() in ("Material", "Shader")]
+            for path in reversed(materials):
+                stage.RemovePrim(path)
         for prim in stage.Traverse():
-            for relationship in prim.GetRelationships():
-                if relationship.GetName().startswith("material:binding"):
-                    prim.RemoveProperty(relationship.GetName())
+            if not bake_materials:
+                for relationship in prim.GetRelationships():
+                    if relationship.GetName().startswith("material:binding"):
+                        prim.RemoveProperty(relationship.GetName())
             if prim.IsA(UsdGeom.Mesh):
                 mesh = UsdGeom.Mesh(prim)
                 points = mesh.GetPointsAttr()
@@ -214,11 +274,15 @@ def _export(kind, output_dir=None):
                         target.Set(aperture.Get())
                     for time in times:
                         target.Set(aperture.Get(time), time)
-        if not stage.GetRootLayer().Export(str(final)):
+        if bake_materials:
+            _publish_character_stage(stage, final)
+        elif not stage.GetRootLayer().Export(str(final)):
             raise RuntimeError("Could not write the final USD.")
         unreal.log("USD export: " + str(final))
         return str(final)
     finally:
+        if material_work is not None:
+            material_work.cleanup()
         SEQ.open_level_sequence(root)
         while SEQ.get_sub_sequence_hierarchy():
             SEQ.focus_parent_sequence()
