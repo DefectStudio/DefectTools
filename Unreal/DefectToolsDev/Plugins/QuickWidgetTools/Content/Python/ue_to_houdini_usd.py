@@ -87,6 +87,34 @@ def _resolve_targets(targets, focused, root_sequence=None, strict=True):
     return list(selected)
 
 
+def _validate_skeletal_materials(selected, targets):
+    # Unreal bakes the mesh using asset slots, which can differ from component overrides.
+    sources = list(selected)
+    for _, bindings in targets:
+        for binding in bindings:
+            template = binding.get_object_template()
+            if isinstance(template, unreal.Actor):
+                sources.append(template)
+
+    checked_meshes = set()
+    for actor in sources:
+        for component in actor.get_components_by_class(unreal.SkinnedMeshComponent):
+            mesh = component.get_skinned_asset()
+            if not isinstance(mesh, unreal.SkeletalMesh) or mesh in checked_meshes:
+                continue
+            checked_meshes.add(mesh)
+            empty_slots = [
+                f"{index + 1} ({slot.get_editor_property('material_slot_name')})"
+                for index, slot in enumerate(mesh.get_editor_property("materials"))
+                if not unreal.SystemLibrary.is_valid(slot.get_editor_property("material_interface"))
+            ]
+            if empty_slots:
+                raise RuntimeError(
+                    f"Assign a material to skeletal mesh {mesh.get_path_name()} "
+                    f"in slots {', '.join(empty_slots)}, then retry."
+                )
+
+
 def _export(kind, output_dir=None):
     focused = SEQ.get_focused_level_sequence()
     if not focused:
@@ -113,6 +141,7 @@ def _export(kind, output_dir=None):
         # Resolve the same selected spawnables at the user's current local frame.
         SEQ.set_local_position(position)
         selected = _resolve_targets(targets, focused)
+        _validate_skeletal_materials(selected, targets)
         actors.set_selected_level_actors(selected)
         output.mkdir(parents=True, exist_ok=True)
         scratch.mkdir(parents=True, exist_ok=True)
@@ -151,6 +180,8 @@ def _export(kind, output_dir=None):
         task.prompt = False
         task.replace_identical = True
         task.write_empty_files = False
+        unreal.log(f"[UE to Houdini USD] Starting {kind} export for {focused.get_name()} "
+                   f"({len(selected)} selected) in Unreal {unreal.SystemLibrary.get_engine_version()}.")
         if not unreal.Exporter.run_asset_export_task(task):
             raise RuntimeError("Unreal USD export failed; check Output Log.")
         stage = Usd.Stage.Open(task.filename)
@@ -248,11 +279,13 @@ def show():
         _window.destroy()
         _window = None
 
-    def run(export):
+    pending = None
+
+    def run(export, value):
         global _busy
         _busy = True
         try:
-            value = output_path.get().strip()
+            value = value.strip()
             if not value:
                 raise RuntimeError("Enter an export folder.")
             folder = Path(value).expanduser()
@@ -265,16 +298,29 @@ def show():
         finally:
             _busy = False
 
+    def queue(export):
+        nonlocal pending
+        if not _busy and pending is None:
+            pending = export, output_path.get()
+
     def tick(delta_time):
-        if _window is not None and not _busy:
+        nonlocal pending
+        if _window is None or _busy:
+            return
+        if pending is None:
             _window.update()
+            return
+        # Let the Tk callback and event pump return before entering the native exporter.
+        export, value = pending
+        pending = None
+        run(export, value)
 
     tk.Label(_window, text="Export folder (adds date and username)").grid(row=0, column=0, columnspan=2, sticky="w", padx=8, pady=(8, 0))
     output_path = tk.Entry(_window, width=90)
     output_path.insert(0, str(DEFAULT_OUTPUT_DIR))
     output_path.grid(row=1, column=0, columnspan=2, padx=8, pady=(4, 0))
-    tk.Button(_window, text="Camera", width=12, command=lambda: run(export_camera)).grid(row=2, column=0, padx=8, pady=12)
-    tk.Button(_window, text="Anim", width=12, command=lambda: run(export_anim)).grid(row=2, column=1, padx=8, pady=12)
+    tk.Button(_window, text="Camera", width=12, command=lambda: queue(export_camera)).grid(row=2, column=0, padx=8, pady=12)
+    tk.Button(_window, text="Anim", width=12, command=lambda: queue(export_anim)).grid(row=2, column=1, padx=8, pady=12)
     _window.protocol("WM_DELETE_WINDOW", close)
     _tick = unreal.register_slate_post_tick_callback(tick)
 
