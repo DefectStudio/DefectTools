@@ -79,19 +79,20 @@ def _confirm(summary, sequence=None):
 
 def _confirm_dailies(summary, sequence=None):
     scope = f"{sequence} only" if sequence else "Full show"
-    prompt = (summary + f"\n\n{scope}. Save the internal list and version order."
-              "\nNo uploads, invitations, or shot or task changes."
-              "\n\nSee Output Log for the ordered versions. Save this review?")
+    prompt = (summary + f"\n\n{scope}. Save a list of Shots?"
+              "\nPlay latest follows new versions across departments."
+              "\nClick a Shot name for notes across tasks and versions."
+              "\n\nSee Output Log for the matched Shots. No uploads or invitations.")
     return u.EditorDialog.show_message(_DAILIES, prompt, u.AppMsgType.YES_NO, u.AppReturnType.NO) == u.AppReturnType.YES
 
 
 def _offer_review(summary, url):
-    prefix = client.SITE.rstrip("/") + "/#view=versions_v1&itemId=projects&entityId="
+    prefix = client.SITE.rstrip("/") + "/#view=tasks&itemId=projects&entityId="
     if not re.fullmatch(re.escape(prefix) + r"[A-Za-z0-9_-]+&entityType=list", url):
         _message(summary + "\nOpen Lists > Dailies in Ftrack.", _DAILIES)
         return
     u.log("[QWT Dailies] " + url)
-    prompt = summary + "\n\nOpen the review list in Ftrack?"
+    prompt = summary + "\n\nOpen the Shot list in Ftrack?"
     if u.EditorDialog.show_message(_DAILIES, prompt, u.AppMsgType.YES_NO, u.AppReturnType.NO) == u.AppReturnType.YES:
         u.SystemLibrary.launch_url(url)
 

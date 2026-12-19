@@ -300,7 +300,7 @@ class GatherTests(unittest.TestCase):
         self.assertEqual({p.name for p in folder.iterdir()},
                          {"999_hero_beauty.mp4", "999_EVO_000_1100_hero_beauty.mp4"})
         self.assertEqual(len(self.g.nightly_input("EVO")["rows"]), 2)
-        self.assertEqual(self.g.dailies_input("EVO")["folder"], str(folder))
+        self.assertIsNone(self.g.dailies_input("EVO")["folder"])
 
     def test_sequence_and_show_receipts_are_independent(self):
         self.add("TOR_000_0050", True, 12)
@@ -316,11 +316,15 @@ class GatherTests(unittest.TestCase):
         tor = self.g.run_sequence("TOR")
         self.assertTrue(tor)
 
-        for reader in (self.g.nightly_input, self.g.dailies_input):
-            self.assertEqual(reader()["folder"], str(show))
-            self.assertNotIn("sequence", reader())
-            self.assertEqual(reader("EVO")["folder"], evo)
-            self.assertEqual(reader("TOR")["folder"], tor)
+        self.assertEqual(self.g.nightly_input()["folder"], str(show))
+        self.assertNotIn("sequence", self.g.nightly_input())
+        self.assertEqual(self.g.nightly_input("EVO")["folder"], evo)
+        self.assertEqual(self.g.nightly_input("TOR")["folder"], tor)
+        for scope in (None, "EVO", "TOR"):
+            data = self.g.dailies_input(scope)
+            self.assertEqual(data.get("sequence"), scope)
+            self.assertIsNone(data["folder"])
+            self.assertFalse(data["rows"])
 
         with patch.object(self.g.active_beauty, "_safe_copy_file", return_value=False):
             self.assertEqual(self.g.run_sequence("EVO"), "")
@@ -353,10 +357,12 @@ class GatherTests(unittest.TestCase):
         folder = Path(self.g.run_sequence("EVO"))
         expected = self.g.nightly_input("EVO")
         folder.rename(folder.with_name("moved-offline"))
-        with patch.object(self.g.receipt, "copied_file", side_effect=AssertionError("unexpected media check")):
+        with patch.object(self.g.receipt, "read", side_effect=AssertionError("unexpected receipt check")), \
+                patch.object(self.g.active_beauty, "_get_saved_output_root", side_effect=AssertionError("output root")):
             request = self.g.dailies_input("EVO")
-        self.assertEqual(request["rows"], expected["rows"])
-        self.assertEqual(request["folder"], str(folder))
+        self.assertEqual(request["shots"], expected["shots"])
+        self.assertEqual(request["rows"], [])
+        self.assertIsNone(request["folder"])
         with self.assertRaisesRegex(ValueError, "Gather Seq MP4 for EVO"):
             self.g.nightly_input("EVO")
 
@@ -376,7 +382,7 @@ class GatherTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Sequence EVO is missing"):
                 reader("EVO")
 
-    def test_sequence_rejects_misfiled_or_mixed_receipts_even_for_dailies(self):
+    def test_publish_rejects_mixed_receipts_but_shot_lists_ignore_them(self):
         show = self.gather()
         self.assertTrue(self.g.run_sequence("EVO"))
         receipt = self.g._receipt_path("EVO")
@@ -393,13 +399,13 @@ class GatherTests(unittest.TestCase):
             dict(saved, rows=[row, row]),
         ):
             receipt.write_text(json.dumps(invalid), encoding="utf-8")
-            for reader in (self.g.nightly_input, self.g.dailies_input):
-                with self.assertRaisesRegex(ValueError, "Gather Seq MP4 for EVO"):
-                    reader("EVO")
+            with self.assertRaisesRegex(ValueError, "Gather Seq MP4 for EVO"):
+                self.g.nightly_input("EVO")
+            self.assertEqual(self.g.dailies_input("EVO")["sequence"], "EVO")
         self.replace(saved)
-        for reader in (self.g.nightly_input, self.g.dailies_input):
-            with self.assertRaisesRegex(ValueError, "Gather Show MP4 first"):
-                reader()
+        with self.assertRaisesRegex(ValueError, "Gather Show MP4 first"):
+            self.g.nightly_input()
+        self.assertIsNone(self.g.dailies_input()["folder"])
 
 
 if __name__ == "__main__":

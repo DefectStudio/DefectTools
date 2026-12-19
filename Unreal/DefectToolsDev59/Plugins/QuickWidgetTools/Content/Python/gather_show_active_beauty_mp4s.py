@@ -187,7 +187,7 @@ def _live_shots(show, sequences, warnings):
 
 
 def dailies_input(sequence=None):
-    """Read Unreal state on the game thread. Local media need not still be online."""
+    """Read the current cut on the game thread. Shot lists are independent of MP4 gathers."""
     show = active_beauty._find_current_show_name()
     if not show:
         raise ValueError("Initialize this Unreal project before creating Dailies.")
@@ -197,18 +197,9 @@ def dailies_input(sequence=None):
     current = _live_shots(show, [sequence] if sequence else names, warnings)
     if not any(shot["active"] for shot in current.values()):
         raise ValueError("No active shot data found. Check the Unreal shot data assets.")
-    path = _receipt_path(sequence)
-    batch = receipt.read(path, show, sequence) if path.exists() else dict(folder=None, rows=[])
-    request = dict(show=show, folder=batch["folder"], rows=batch["rows"],
-                   shots=list(current.values()), warnings=warnings)
+    request = dict(show=show, folder=None, rows=[], shots=list(current.values()), warnings=warnings)
     if sequence:
         request["sequence"] = sequence
-        if batch["folder"] is not None:
-            output = active_beauty._get_saved_output_root()
-            if not output:
-                raise ValueError("Check this project's OutputPath before creating sequence Dailies.")
-            root = _normalize_show_sequences_output_root(output, names)
-            receipt.checked_rows(batch, root, sequence, verify_files=False)
     return request
 
 

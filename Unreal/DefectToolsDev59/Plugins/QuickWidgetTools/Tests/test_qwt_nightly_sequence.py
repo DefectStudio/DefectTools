@@ -2,7 +2,6 @@
 
 from copy import deepcopy
 from pathlib import Path
-import re
 import sys
 import unittest
 from unittest.mock import patch
@@ -114,98 +113,79 @@ class SequencePublishTests(unittest.TestCase):
 class SequenceReviewTests(unittest.TestCase):
     def setUp(self):
         case = self.case = reviews.DailiesTests()
+        self.addCleanup(case.doCleanups)
         case.setUp()
-        case.folder = _here / "TOR" / "_output" / "20261217_0837_heroMP4s_02"
-        case.req.update(sequence="TOR", folder=str(case.folder), rows=[], shots=[])
-        case.db["Sequence"].append(dict(id="tor", name="TOR", parent_id="root"))
-        self.first = self.add("TOR_000_0010", 9999)
-        # Emulate SQL LIKE, date descending and limit 1. Intentionally return
-        # all versions for the subsequent exact-match query to test both layers.
-        original = case.session.query
+        # Keep EVO present on the server but select only the active Unreal POD shots.
+        case.req.update(sequence="POD", folder=None, rows=[], shots=[])
+        case.db["Sequence"].append(dict(id="pod", name="POD", parent_id="root"))
+        case.add("POD_000_0010", 9999, parent="pod")
+        case.add("POD_000_0020", 7, parent="pod")
 
-        def query(text):
-            if " from AssetVersion " in text and "limit 1" in text:
-                case.session.reads.append(text)
-                pattern = text.split('comment like "')[1].split('"')[0]
-                regex = re.escape(pattern).replace("_", ".").replace("%", ".*")
-                return reviews.Rows([v for v in case.db["AssetVersion"] if
-                                     re.fullmatch(regex, v["comment"]) and v["is_published"]][:1])
-            return original(text)
-
-        case.session.query = query
-
-    def add(self, name, order):
+    def test_pod_without_gather_or_media_uses_only_existing_active_shots(self):
         case = self.case
-        item = case.add(name, order)
-        case.db["Shot"][-1]["parent_id"] = "tor"
-        item["comment"] = item["comment"].replace("Nightly | ", "Nightly | TOR | ")
-        return item
-
-    def test_ordered_local_review_ignores_other_scopes_and_reuses_list(self):
-        case = self.case
-        other = self.add("TOR_000_0020", 7)
-        case.db["AssetVersion"].append(dict(self.first, id="same-minute-show",
-                                            comment=self.first["comment"].replace("TOR | ", "")))
+        case.add("POD_000_0030", 9, parent="pod", active=False)
+        case.add("POD_000_0040", 10, parent="pod")["status"]["name"] = "Omitted"
+        case.add("POD_000_0050", 11, parent="seq")
+        case.add("POD_000_0060", 12, parent="pod")
+        case.db["Shot"].pop()
         plan = case.run_action()
         self.assertEqual(plan["eligible"], 2)
         self.assertTrue(case.run_action(plan["token"])["ok"])
-        listed, = case.db["AssetVersionList"]
-        self.assertEqual(listed["name"], "Nightly Review - TOR - 20261217 - 0837 - 02")
-        self.assertEqual(listed["items"], [other, self.first])
-        self.assertEqual([v["value"] for v in case.db["CustomAttributeValue"]], [7, 9999])
+        listed, = case.db["TypedContextList"]
+        self.assertEqual(listed["name"], "Nightly Shots - POD - 20261218 - 1105")
+        self.assertEqual([s["id"] for s in listed["items"]], ["POD_000_0020", "POD_000_0010"])
+        self.assertFalse(case.db["AssetVersionList"])
+        self.assertFalse(any("AssetVersion" in q for q in case.session.reads))
+        self.assertTrue(any('parent_id is "pod"' in q and " from Shot " in q for q in case.session.reads))
         commits = case.session.commits
         self.assertTrue(case.run_action(case.run_action()["token"])["ok"])
         self.assertEqual(case.session.commits, commits)
-        self.assertEqual(len(case.db["AssetVersionList"]), 1)
+        self.assertEqual(len(case.db["TypedContextList"]), 1)
 
-    def test_local_receipt_never_substitutes_a_show_or_older_sequence_batch(self):
+    def test_stale_receipt_from_another_scope_does_not_restrict_pod(self):
         case = self.case
-        case.db["AssetVersion"].append(dict(self.first, id="older",
-                                            comment=self.first["comment"].replace("_0837_", "_0836_")))
-        self.first["comment"] = self.first["comment"].replace("TOR | ", "")
-        self.assertFalse(case.run_action()["ok"])
-        self.assertFalse(any("limit 1" in q for q in case.session.reads))
-
-    def test_latest_batch_fallback_never_crosses_sequence_and_show_scopes(self):
-        case = self.case
-        case.req.update(folder=None, rows=[])
-        # A newer EVO-only publish should be ignored by both requests.
-        case.db["AssetVersion"].insert(0, dict(self.first, id="evo",
-                                               comment="Nightly | EVO | 20261218_1400_heroMP4s | evo.mp4"))
         plan = case.run_action()
-        self.assertEqual(plan["eligible"], 1)
-        self.assertIn("Nightly Review - TOR - 20261217 - 0837 - 02", plan["summary"])
+        case.req.update(folder="unavailable", rows=[dict(sequence="EVO", shot="EVO_000_0010")])
+        self.assertEqual(case.run_action()["token"], plan["token"])
+        self.assertTrue(case.run_action(plan["token"])["ok"])
+        listed, = case.db["TypedContextList"]
+        self.assertEqual([s["id"] for s in listed["items"]], ["POD_000_0020", "POD_000_0010"])
+
+    def test_invalid_selection_or_mixed_unreal_shots_stop_before_any_query(self):
+        case = self.case
+        for scope in [None, "", "pod", "ZZZ", "../POD", "P0", "EVO", 'PO"']:
+            with self.subTest(scope=scope), self.assertRaises(ValueError):
+                case.req["sequence"] = scope
+                case.run_action()
+        case.req["sequence"] = "POD"
+        for active in [True, False]:
+            case.req["shots"].append(dict(sequence="EVO", shot="EVO_000_0010", order=2, active=active))
+            with self.subTest(active=active), self.assertRaises(ValueError):
+                case.run_action()
+            case.req["shots"].pop()
+        self.assertFalse(case.session.reads)
+
+    def test_show_and_sequence_tokens_are_not_interchangeable(self):
+        case = self.case
+        pod = case.run_action()
         del case.req["sequence"]
-        case.req["shots"] = [dict(sequence="EVO", shot="EVO_000_0010", order=4, active=True)]
         show = case.run_action()
-        self.assertEqual(show["eligible"], 1)
-        self.assertIn("Nightly Review - 20261216 - 2051 - 02", show["summary"])
-        with self.assertRaisesRegex(ValueError, "Preview"):
-            case.run_action(plan["token"])
+        self.assertEqual(show["eligible"], pod["eligible"])
+        with self.assertRaises(ValueError):
+            case.run_action(pod["token"])
+        case.req["sequence"] = "POD"
+        with self.assertRaises(ValueError):
+            case.run_action(show["token"])
         self.assertEqual(case.session.commits, 0)
 
-    def test_only_show_versions_without_sequence_gather_cannot_create_review(self):
+    def test_shot_omitted_during_confirmation_requires_fresh_preview(self):
         case = self.case
-        case.req.update(folder=None, rows=[])
-        case.db["AssetVersion"].remove(self.first)
-        with self.assertRaisesRegex(ValueError, "No published Nightly batches for TOR"):
-            case.run_action()
-        self.assertEqual(case.session.creates, 0)
-
-    def test_mixed_rows_mixed_shots_and_wrong_folder_stop_before_query(self):
-        case = self.case
-        for key in ("shots", "rows"):
-            case.req[key].append(dict(case.req[key][0], sequence="EVO", shot="EVO_000_0010"))
-            with self.subTest(key=key), self.assertRaises(ValueError):
-                case.run_action()
-            case.req[key].pop()
-        for folder in (None, case.folder.parent.parent / case.folder.name,
-                       _here / "EVO" / "_output" / case.folder.name,
-                       Path("TOR") / "_output" / case.folder.name):
-            case.req["folder"] = str(folder) if folder else None
-            with self.subTest(folder=folder), self.assertRaises(ValueError):
-                case.run_action()
-        self.assertFalse(case.session.reads)
+        plan = case.run_action()
+        case.db["Shot"][-1]["status"]["name"] = "Omitted"
+        with self.assertRaises(ValueError):
+            case.run_action(plan["token"])
+        self.assertEqual(case.run_action()["eligible"], 1)
+        self.assertFalse(case.session.creates)
 
 
 if __name__ == "__main__":
