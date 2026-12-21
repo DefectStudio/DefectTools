@@ -6,7 +6,7 @@ import re
 from qwt_nightly_backend import _id, _key, _named, _query_id
 
 
-_TITLE = re.compile(r"Nightly Shots - (?:(?!ZZZ)([A-Z0-9]{3}) - )?[0-9]{8} - [0-9]{4}(?: - [0-9]+)?")
+_TITLE = re.compile(r"Shot Dailies - (?:Full Show|((?!ZZZ)[A-Z0-9]{3})) - [0-9]{8} - [0-9]{4}(?: - [0-9]+)?")
 _FIELDS = "select id,name,project_id,category_id,is_open,items.id from TypedContextList "
 
 
@@ -52,7 +52,7 @@ def plan(session, project, title, entries):
     """Read only. A same-name Shot list must be a subset of the selected Shots."""
     match = _TITLE.fullmatch(title)
     if not match:
-        raise ValueError("Expected a timestamped Nightly Shots title.")
+        raise ValueError("Expected a timestamped Dailies Shot list title.")
     if match[1] and any(e.row["sequence"] != match[1] for e in entries):
         raise ValueError("The selected shots are outside this sequence review.")
     desired = _orders(entries)
@@ -101,6 +101,7 @@ def save(session, project, title, entries, planned, cancel):
     if (_id(saved) != rid or saved["project_id"] != planned.project_id
             or saved["category_id"] != planned.category_id or saved["name"] != title
             or len(saved["items"]) != len(planned.desired)
+            or any(getattr(item, "entity_type", "Shot") != "Shot" for item in saved["items"])
             or {_id(item) for item in saved["items"]} != planned.desired.keys()):
         raise RuntimeError(f"Could not verify {title}. Check the Shot list before retrying.")
     return session.server_url.rstrip("/") + f"/#view=tasks&itemId=projects&entityId={rid}&entityType=list"

@@ -86,13 +86,18 @@ def _confirm_dailies(summary, sequence=None):
     return u.EditorDialog.show_message(_DAILIES, prompt, u.AppMsgType.YES_NO, u.AppReturnType.NO) == u.AppReturnType.YES
 
 
-def _offer_review(summary, url):
+def _offer_review(summary, url, first_shot_id=None, first_shot_name=None):
     prefix = client.SITE.rstrip("/") + "/#view=tasks&itemId=projects&entityId="
     if not re.fullmatch(re.escape(prefix) + r"[A-Za-z0-9_-]+&entityType=list", url):
         _message(summary + "\nOpen Lists > Dailies in Ftrack.", _DAILIES)
         return
     u.log("[QWT Dailies] " + url)
     prompt = summary + "\n\nOpen the Shot list in Ftrack?"
+    if first_shot_id and re.fullmatch(r"[A-Za-z0-9_-]+", first_shot_id):
+        # Ftrack Studio routes every Shot sidebar through slideEntityType=task.
+        # The ID is the verified Shot itself, never a department Task or version.
+        url = url.replace("#view=", f"#slideEntityId={first_shot_id}&slideEntityType=task&view=", 1)
+        prompt = summary + f"\n\nOpen the list with {first_shot_name} in the Shot sidebar?"
     if u.EditorDialog.show_message(_DAILIES, prompt, u.AppMsgType.YES_NO, u.AppReturnType.NO) == u.AppReturnType.YES:
         u.SystemLibrary.launch_url(url)
 
@@ -198,7 +203,7 @@ class _Job:
             return
         self.finish()
         if self.dailies and result.get("ok") and result.get("url") and not self.stop.is_set():
-            _offer_review(summary, result["url"])
+            _offer_review(summary, result["url"], result.get("first_shot_id"), result.get("first_shot_name"))
         else:
             _message(summary + "\n\nSee Output Log for the per-shot results.", self.title)
 

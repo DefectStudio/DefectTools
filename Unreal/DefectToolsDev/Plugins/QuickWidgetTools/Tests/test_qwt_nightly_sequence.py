@@ -4,7 +4,7 @@ from copy import deepcopy
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 _here = Path(__file__).resolve().parent
 with patch.object(sys, "path", [str(_here)] + sys.path):
@@ -132,7 +132,7 @@ class SequenceReviewTests(unittest.TestCase):
         self.assertEqual(plan["eligible"], 2)
         self.assertTrue(case.run_action(plan["token"])["ok"])
         listed, = case.db["TypedContextList"]
-        self.assertEqual(listed["name"], "Nightly Shots - POD - 20261218 - 1105")
+        self.assertEqual(listed["name"], "Shot Dailies - POD - 20261218 - 1105")
         self.assertEqual([s["id"] for s in listed["items"]], ["POD_000_0020", "POD_000_0010"])
         self.assertFalse(case.db["AssetVersionList"])
         self.assertFalse(any("AssetVersion" in q for q in case.session.reads))
@@ -141,6 +141,36 @@ class SequenceReviewTests(unittest.TestCase):
         self.assertTrue(case.run_action(case.run_action()["token"])["ok"])
         self.assertEqual(case.session.commits, commits)
         self.assertEqual(len(case.db["TypedContextList"]), 1)
+
+    def test_sidebar_follows_confirmed_order_even_on_unordered_list_retry(self):
+        case = self.case
+        case.db["Shot"][-1]["id"] = "shot-20"
+        case.add("POD_000_0030", 1, parent="pod", active=False)
+        case.add("POD_000_0040", 2, parent="pod")["status"]["name"] = "Omitted"
+        case.db["Task"] = [dict(id="nightly-id", name="Nightly", parent_id="shot-20")]
+        case.db["AssetVersion"] = [dict(id="lighting-id", task_id="lighting")]
+        preview = case.run_action()
+        self.assertNotIn("first_shot_id", preview)
+        saved = case.run_action(preview["token"])
+        listed, = case.db["TypedContextList"]
+        listed["items"].reverse()
+        retry = case.run_action(case.run_action()["token"])
+        for result in (saved, retry):
+            self.assertEqual(result["first_shot_id"], "shot-20")
+            self.assertEqual(result["first_shot_name"], "POD_000_0020")
+            self.assertIn("Notes and Versions", result["summary"])
+        self.assertEqual(case.session.commits, 1)
+
+    def test_show_and_sequence_in_same_minute_use_distinct_lists_with_the_same_first_shot(self):
+        case = self.case
+        seq = case.run_action(case.run_action()["token"])
+        del case.req["sequence"]
+        show = case.run_action(case.run_action()["token"])
+        self.assertEqual(show["first_shot_id"], seq["first_shot_id"])
+        self.assertEqual(show["first_shot_name"], "POD_000_0020")
+        self.assertNotEqual(show["url"], seq["url"])
+        self.assertEqual([r["name"] for r in case.db["TypedContextList"]],
+                         ["Shot Dailies - POD - 20261218 - 1105", "Shot Dailies - Full Show - 20261218 - 1105"])
 
     def test_stale_receipt_from_another_scope_does_not_restrict_pod(self):
         case = self.case
@@ -186,6 +216,44 @@ class SequenceReviewTests(unittest.TestCase):
             case.run_action(plan["token"])
         self.assertEqual(case.run_action()["eligible"], 1)
         self.assertFalse(case.session.creates)
+
+
+class ReviewLinkTests(unittest.TestCase):
+    def setUp(self):
+        self.unreal = Mock()
+        self.dialog = self.unreal.EditorDialog.show_message
+        self.dialog.return_value = self.unreal.AppReturnType.YES
+        self.launch = self.unreal.SystemLibrary.launch_url
+        stubs = {"unreal": self.unreal, "gather_show_active_beauty_mp4s": Mock(), "initialize_show": Mock()}
+        source = str(_here.parent / "Content" / "Python")
+        with patch.dict(sys.modules, stubs), patch.object(sys, "path", [source] + sys.path):
+            import qwt_nightly_publish
+        self.ui = qwt_nightly_publish
+        self.url = self.ui.client.SITE + "/#view=tasks&itemId=projects&entityId=list-12&entityType=list"
+
+    def test_accepted_sequence_review_opens_the_shot_with_list_context(self):
+        self.ui._offer_review("Verified", self.url, "shot-20", "POD_000_0020")
+        expected = (self.ui.client.SITE + "/#slideEntityId=shot-20&slideEntityType=task"
+                    "&view=tasks&itemId=projects&entityId=list-12&entityType=list")
+        self.launch.assert_called_once_with(expected)
+        self.assertIn("POD_000_0020", self.dialog.call_args.args[1])
+
+    def test_declined_prompt_never_opens_a_browser(self):
+        self.dialog.return_value = self.unreal.AppReturnType.NO
+        self.ui._offer_review("Verified", self.url, "shot-20", "POD_000_0020")
+        self.launch.assert_not_called()
+
+    def test_plain_list_and_invalid_sidebar_id_only_open_the_verified_list(self):
+        for sid in (None, "shot-20&entityId=other", "bad#fragment"):
+            with self.subTest(sid=sid):
+                self.launch.reset_mock()
+                self.ui._offer_review("Verified", self.url, sid, "POD_000_0020")
+                self.launch.assert_called_once_with(self.url)
+
+    def test_untrusted_list_url_is_never_launched(self):
+        self.ui._offer_review("Verified", self.url.replace("https://", "https://wrong.invalid/"),
+                              "shot-20", "POD_000_0020")
+        self.launch.assert_not_called()
 
 
 if __name__ == "__main__":

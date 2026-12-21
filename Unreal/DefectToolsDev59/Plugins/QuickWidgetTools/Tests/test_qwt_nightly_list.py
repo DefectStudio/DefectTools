@@ -15,7 +15,7 @@ with patch.object(sys, "path", [str(_source)] + sys.path):
     from qwt_nightly_dailies import Entry
 
 
-TITLE = "Nightly Shots - 20261216 - 2051 - 02"
+TITLE = "Shot Dailies - Full Show - 20261216 - 2051 - 02"
 
 
 def entry(sid, order):
@@ -132,7 +132,7 @@ class DailiesListTests(unittest.TestCase):
         self.assertEqual(self.session.creates, 0)
 
     def test_legacy_version_lists_and_notes_are_untouched(self):
-        self.db["AssetVersionList"].append(dict(id="old", name=TITLE.replace("Shots", "Review"),
+        self.db["AssetVersionList"].append(dict(id="old", name="Nightly Review - 20261216 - 2051 - 02",
                                                  items=[dict(id="legacy-version")]))
         self.entries[0].shot["notes"] = [dict(id="note", content="Shot feedback")]
         self.entries[0].shot["custom_attributes"]["shot_order"] = 13
@@ -187,15 +187,15 @@ class DailiesListTests(unittest.TestCase):
         self.assertNotEqual(identity, self.plan().identity())
 
     def test_title_must_identify_the_selected_sequence(self):
-        self.plan(TITLE.replace("Shots - ", "Shots - EVO - "))
+        self.plan("Shot Dailies - EVO - 20261216 - 2051")
         for prefix in ("TOR", "ZZZ", "tor"):
             with self.subTest(prefix=prefix), self.assertRaises(ValueError):
-                self.plan(TITLE.replace("Shots - ", f"Shots - {prefix} - "))
+                self.plan(f"Shot Dailies - {prefix} - 20261216 - 2051")
         self.assertEqual(self.session.creates, 0)
 
     def test_empty_duplicate_or_unsafe_input_blocked(self):
-        self.plan(title="Nightly Shots - 20261216 - 2051")
-        for title in (TITLE + '"', TITLE.replace("Shots", "Review")):
+        self.plan(title="Shot Dailies - Full Show - 20261216 - 2051")
+        for title in (TITLE + '"', TITLE.replace("Full Show", "Other Show"), "Nightly Shots - 20261216 - 2051"):
             with self.assertRaises(ValueError):
                 self.plan(title)
         for bad in [[], [entry("0010", 0), entry("0010", 2)], [entry('bad"', 1)],
@@ -247,6 +247,17 @@ class DailiesListTests(unittest.TestCase):
         self.session.fail_verify = True
         with self.assertRaisesRegex(RuntimeError, "verify"):
             self.save(self.plan())
+
+    def test_verification_rejects_a_task_even_for_the_expected_id(self):
+        class Task(dict):
+            entity_type = "Task"
+
+        review = self.existing([e.shot for e in self.entries])
+        plan = self.plan()
+        review["items"][0] = Task(review["items"][0], name="Nightly")
+        with self.assertRaisesRegex(RuntimeError, "verify"):
+            self.save(plan)
+        self.assertEqual(self.session.commits, 0)
 
     def test_large_review_uses_bulk_membership_queries(self):
         self.entries = [entry(str(1000 + i), i) for i in range(194)]

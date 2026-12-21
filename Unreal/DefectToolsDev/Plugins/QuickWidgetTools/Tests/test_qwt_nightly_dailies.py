@@ -16,7 +16,7 @@ with patch.object(sys, "path", [str(_here.parent / "Content" / "Python"), str(_h
     from test_qwt_nightly_list import FakeSession, Rows
 
 
-TITLE = "Nightly Shots - 20261218 - 1105"
+TITLE = "Shot Dailies - Full Show - 20261218 - 1105"
 
 
 class Session(FakeSession):
@@ -133,7 +133,29 @@ class DailiesTests(unittest.TestCase):
         self.clock.now.return_value = datetime(2026, 12, 19, 0, 1)
         self.assertTrue(self.run_action(plan["token"])["ok"])
         self.assertEqual(self.db["TypedContextList"][0]["name"], TITLE)
-        self.assertIn("Nightly Shots - 20261219 - 0001", self.run_action()["summary"])
+        self.assertIn("Shot Dailies - Full Show - 20261219 - 0001", self.run_action()["summary"])
+
+    def test_show_opens_first_eligible_shot_across_sequences_on_save_and_retry(self):
+        self.db["Sequence"].append(dict(id="pod", name="POD", parent_id="root"))
+        self.add("EVO_000_0020", 20)
+        self.add("POD_000_0030", 1, parent="pod", active=False)
+        self.add("EVO_000_0040", 2)["status"]["name"] = "Omitted"
+        self.add("POD_000_0050", 7, parent="pod")["id"] = "first-pod"
+        self.add("POD_000_0060", 3, parent="pod")
+        self.db["Shot"].pop()  # Missing in ftrack.
+        preview = self.run_action()
+        self.assertNotIn("first_shot_id", preview)
+        saved = self.run_action(preview["token"])
+        listed, = self.db["TypedContextList"]
+        self.assertEqual([s["id"] for s in listed["items"]], ["first-pod", "EVO_000_0020", "EVO_000_0010"])
+        listed["items"].reverse()
+        retry = self.run_action(self.run_action()["token"])
+        for result in (saved, retry):
+            self.assertEqual(result["first_shot_id"], "first-pod")
+            self.assertEqual(result["first_shot_name"], "POD_000_0050")
+            self.assertIn("Notes and Versions", result["summary"])
+            self.assertIn("All versions", result["summary"])
+        self.assertEqual(self.session.commits, 1)
 
     def test_existing_version_review_never_changes_shot_list_creation(self):
         self.db["AssetVersionList"].append(dict(id="old", name="Nightly Review - 20261218 - 1105",

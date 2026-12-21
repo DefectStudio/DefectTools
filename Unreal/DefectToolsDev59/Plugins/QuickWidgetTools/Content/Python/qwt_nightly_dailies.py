@@ -48,9 +48,9 @@ def _select(session, project, source, skipped, cancel, scope):
         seq = _one(groups[_key(sequence)], f"Sequences / {sequence}", True)
         shot = _one(shots[_id(seq), _key(name)], f"{sequence} / {name}", True) if seq is not None else None
         if shot is None:
-            skipped.append(f"{name} â€” missing Shot or sequence in Ftrack.")
+            skipped.append(f"{name} - missing Shot or sequence in Ftrack.")
         elif _key(_status(shot)) in _OMITTED:
-            skipped.append(f"{name} â€” omitted in Ftrack.")
+            skipped.append(f"{name} - omitted in Ftrack.")
         else:
             entries.append(Entry(row, shot))
     return sorted(entries, key=Entry.sort_key)
@@ -70,8 +70,7 @@ def execute(session, request, progress, cancel):
     # and live Unreal assets are relevant to a Shot list.
     scope = _sequence_scope(dict(request, folder=None, rows=[]))
     stamp = _stamp(request)
-    label = f"{scope} - " if scope else ""
-    title = f"Nightly Shots - {label}{stamp[:8]} - {stamp[9:]}"
+    title = f"Shot Dailies - {scope or 'Full Show'} - {stamp[:8]} - {stamp[9:]}"
     skipped = []
     source = _unreal_shots(request["shots"], skipped)
     progress(0, 3, "Matching active Unreal shots to Ftrack Shots")
@@ -88,7 +87,7 @@ def execute(session, request, progress, cancel):
                     details=details, eligible=0, ok=False, cancelled=False)
     progress(1, 3, "Checking Shot membership and order")
     order_changes = [e for e in entries if e.shot["custom_attributes"].get("shot_order") != e.row["order"]]
-    details += [f'{e.row["shot"]} â€” Ftrack Shot order differs from Unreal.' for e in order_changes]
+    details += [f'{e.row["shot"]} - Ftrack Shot order differs from Unreal.' for e in order_changes]
     if cancel():
         return _stopped()
     plan = review.plan(session, project, title, entries)
@@ -98,11 +97,11 @@ def execute(session, request, progress, cancel):
     token = f"{stamp}:{digest}"
     action = "Create" if plan.existing is None else "Use existing"
     summary = (
-        f'{project["full_name"] or project["name"]} / Lists / Dailies  Â·  {session.api_user}\n'
+        f'{project["full_name"] or project["name"]} / Lists / Dailies  ·  {session.api_user}\n'
         f"{action}  {title}\n\n"
-        f"{len(entries)} shots in Unreal order  Â·  {len(plan.current)} already listed  Â·  "
+        f"{len(entries)} shots in Unreal order  ·  {len(plan.current)} already listed  ·  "
         f"{len(entries) - len(plan.current)} to add\n"
-        f"Skipped active shots  {len(skipped)}  Â·  Data warnings  {len(warnings)}\n"
+        f"Skipped active shots  {len(skipped)}  ·  Data warnings  {len(warnings)}\n"
         "Shots without playable media are included.")
     if order_changes:
         summary += f"\n{len(order_changes)} Ftrack Shot orders differ from Unreal."
@@ -119,7 +118,13 @@ def execute(session, request, progress, cancel):
     except review.Cancelled as exc:
         return _stopped(str(exc))
     progress(3, 3, "Verified the Dailies list")
-    summary = (f"{title}\nVerified {len(entries)} shots. Skipped {len(skipped)} active shots.\n\n"
-               "Click a Shot name for its Notes. Sort by Shot Order Number ascending."
-               "\nUse Play latest for the current media, including newer department versions.")
-    return dict(summary=summary, details=details, url=url, eligible=len(entries), ok=True, cancelled=False)
+    # Ftrack can return list members in arbitrary order. Start with the first
+    # eligible Shot in the confirmed cut, even across sequences or on a retry.
+    first = entries[0]
+    summary = (f"{title}\nVerified {len(entries)} Shots. Skipped {len(skipped)} active shots.\n\n"
+               "Use Order Check and sort by Shot Order Number ascending.\n"
+               "Use Play latest on the list for playback.\n"
+               "In Player Feedback, check All versions for earlier notes on the same asset.\n"
+               "Select a Shot name for Notes and Versions across departments.")
+    return dict(summary=summary, details=details, url=url, eligible=len(entries), ok=True,
+                cancelled=False, first_shot_id=_id(first.shot), first_shot_name=first.row["shot"])

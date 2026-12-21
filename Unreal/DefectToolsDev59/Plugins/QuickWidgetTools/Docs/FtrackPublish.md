@@ -57,15 +57,18 @@ In WBP_03_RenderingTool, the publish buttons call qwt_nightly_publish.publish_se
 
 1. Select **Create Seq Dailies** for the current sequence or **Create Show Dailies** for the whole show. You can do this before gathering or publishing any MP4s.
 2. Review the Shot count, skips and order warnings. The Output Log lists individual Shots under `[QWT Dailies]`. Choose **Yes** to save one Shot list under **Lists → Dailies** or **No** to cancel.
-3. Accept the browser prompt to open the list. Sort by **Shot Order Number** ascending for editorial order. Ftrack remembers display settings per viewer. Ties can appear in a different order.
-4. Use **Play latest** for current media across departments. Click a **Shot name → Notes** in the list to see the discussion across tasks and versions. The player's own **Info** describes the playing asset.
+3. Accept the browser prompt to open the list with the first eligible Shot in the sidebar. **Create Seq Dailies** starts with the selected sequence's first Shot. **Create Show Dailies** starts with the lowest eligible Shot Order Number across all production sequences, regardless of the picker. The plain list link is also in the Output Log.
+4. Choose **Order Check** in the pvplaunch list and sort by **Shot Order Number** ascending. If that view is unavailable, select **Shots** and clear any task filters. Ftrack remembers display settings per viewer. Ties can appear in a different order.
+5. Use **Play latest** on the list for playback. Keep the list open alongside the player. Click a Shot name in the list and select **Notes** for feedback across departments or **Versions** for publishes. The sidebar stays on the Shot you select. It does not follow the player's playhead.
+
+The [Web Player](https://help.ftrack-studio.backlight.co/hc/en-us/articles/13129964272791-Using-the-ftrack-Review-Web-Player) shows the playing asset in **Info**. In **Feedback**, **All versions** includes earlier versions of that same asset. For example, it can show Nightly v11 feedback while playing Nightly v12. A note attached to the Animation task belongs in the [Shot sidebar](https://help.ftrack-studio.backlight.co/hc/en-us/articles/13130003417751-Using-the-Sidebar). An MP4 attached to a note is not a published version.
 
 ### How the list works
 
 - Preview and confirmation read **IsActive** and **ShotOrderNumber** from the current Unreal shot data assets. Dailies matches each active shot by project, **Sequences → sequence → full Shot name**. It skips ZZZ, unreadable data, missing Shots and Shots marked Omitted in Ftrack. Ambiguous matches stop the operation.
 - Every matching Shot is eligible, including Shots with no media. Ftrack resolves available media during playback. The list stays current when a newer department version arrives. Dailies never looks up versions, tasks, gather receipts, thumbnails or local files.
 - The preview sorts by numeric Unreal order, sequence, shot number and full name. Both 999 and 9999 are valid. The preview flags differences from the Ftrack Shot order. Only the publishing workflow updates Shot metadata.
-- A list uses the local preview time, for example **Nightly Shots - POD - 20261218 - 0909** or **Nightly Shots - 20261218 - 0909**. Confirmation retains the preview time. A new preview in a later minute gets a fresh title. Retrying the same title adds only missing Shots to an open list. Unexpected members block an update. A changed selection or plan requires a new preview.
+- Example names are **Shot Dailies - POD - 20261218 - 0909** for a sequence and **Shot Dailies - Full Show - 20261218 - 0909** for the whole show. Older lists keep their names. Confirmation retains the local preview time. A new preview in a later minute gets a fresh title. Retrying the same title adds only missing Shots to an open list. Unexpected members block an update. A changed selection or plan requires a new preview.
 - Dailies leaves notes, statuses, media, and existing version reviews untouched. No invitations are sent. Cancel stops pending work and leaves completed saves intact.
 
 The Blueprint buttons call `qwt_nightly_publish.create_sequence_dailies()` and `qwt_nightly_publish.create_dailies()` through **On Clicked → Execute Python Command**. The worker uses `qwt_nightly_dailies.py` for selection and confirmation and `qwt_nightly_list.py` for Shot list membership.
