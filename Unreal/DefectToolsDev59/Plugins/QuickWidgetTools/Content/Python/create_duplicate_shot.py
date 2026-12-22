@@ -16,13 +16,11 @@ Blueprint usage:
 What this does:
     - Validates that the old master shot sequence exists.
     - Validates that the new master shot sequence does not already exist.
-    - Duplicates the old master shot sequence to the new shot name.
-    - Removes subsequence tracks from the duplicated master sequence.
-    - Recursively duplicates the old shot SubSequences folder contents.
-    - Renames duplicated subsequence assets from old_shot_name to new_shot_name.
-    - Places duplicated subsequences into the matching new SubSequences subfolders.
-    - Remaps nested subsequence references to the matching duplicated assets.
-    - Rebuilds the new master sequence with the duplicated subsequences.
+    - Plans one copy per Level Sequence package under the old SubSequences folder.
+    - Checks destination collisions and local links before writing any assets.
+    - Copies all versions and remaps nested links after every target exists.
+    - Duplicates the intact master and retargets its sections in place.
+    - Preserves shared references, track layout, section timing and version choices.
     - Duplicates the old shot data asset to <new_shot_name>_Data when one exists.
     - Updates common shot data properties on the duplicated data asset.
     - Resets the duplicated data asset ShotOrderNumber to 9999.
@@ -89,11 +87,6 @@ def _get_asset_name_from_package_path(package_path):
     return package_path.rsplit("/", 1)[-1]
 
 
-def _get_object_path_from_package_path(package_path):
-    asset_name = package_path.rsplit("/", 1)[-1]
-    return f"{package_path}.{asset_name}"
-
-
 def _get_package_path(asset_path):
     """
     Convert either package paths or dotted object paths to package paths.
@@ -111,18 +104,6 @@ def _get_package_path(asset_path):
     return f"{folder_path}/{package_name}"
 
 
-def _add_asset_path_variants(path_map, source_path, value):
-    package_path = _get_package_path(source_path)
-    object_path = _get_object_path_from_package_path(package_path)
-    path_map[package_path] = value
-    path_map[object_path] = value
-
-
-def _is_level_sequence_asset(asset_path):
-    asset = unreal.EditorAssetLibrary.load_asset(asset_path)
-    return asset is not None and isinstance(asset, unreal.LevelSequence)
-
-
 def _get_sequence_tracks(sequence):
     if hasattr(sequence, "get_tracks"):
         return sequence.get_tracks()
@@ -130,8 +111,7 @@ def _get_sequence_tracks(sequence):
     if hasattr(sequence, "get_master_tracks"):
         return sequence.get_master_tracks()
 
-    _log_error("Unable to inspect sequence tracks: sequence has neither get_tracks() nor get_master_tracks().")
-    return []
+    raise RuntimeError("Unable to inspect sequence tracks.")
 
 
 def _add_subsequence_track(sequence):
@@ -145,28 +125,6 @@ def _add_subsequence_track(sequence):
     return None
 
 
-def _remove_sequence_track(sequence, track):
-    if hasattr(sequence, "remove_track"):
-        try:
-            return bool(sequence.remove_track(track))
-        except TypeError:
-            sequence.remove_track(track)
-            return True
-        except Exception as exc:
-            _log_warning(f"remove_track failed: {exc}")
-
-    if hasattr(sequence, "remove_master_track"):
-        try:
-            return bool(sequence.remove_master_track(track))
-        except TypeError:
-            sequence.remove_master_track(track)
-            return True
-        except Exception as exc:
-            _log_warning(f"remove_master_track failed: {exc}")
-
-    return False
-
-
 def _get_track_sections(track):
     if hasattr(track, "get_sections"):
         return track.get_sections()
@@ -174,26 +132,7 @@ def _get_track_sections(track):
     if hasattr(unreal, "MovieSceneTrackExtensions") and hasattr(unreal.MovieSceneTrackExtensions, "get_sections"):
         return unreal.MovieSceneTrackExtensions.get_sections(track)
 
-    _log_error("Unable to inspect track sections: track has no get_sections() and MovieSceneTrackExtensions.get_sections() is unavailable.")
-    return []
-
-
-def _remove_track_section(track, section):
-    if hasattr(track, "remove_section"):
-        try:
-            track.remove_section(section)
-            return True
-        except Exception as exc:
-            _log_warning(f"remove_section failed: {exc}")
-
-    if hasattr(unreal, "MovieSceneTrackExtensions") and hasattr(unreal.MovieSceneTrackExtensions, "remove_section"):
-        try:
-            unreal.MovieSceneTrackExtensions.remove_section(track, section)
-            return True
-        except Exception as exc:
-            _log_warning(f"MovieSceneTrackExtensions.remove_section failed: {exc}")
-
-    return False
+    raise RuntimeError("Unable to inspect track sections.")
 
 
 def _set_subsequence_reference(section, sequence_asset):
@@ -219,10 +158,7 @@ def _get_subsequence_reference(section):
     if hasattr(section, "get_sub_sequence"):
         return section.get_sub_sequence()
 
-    try:
-        return section.get_editor_property("sub_sequence")
-    except Exception:
-        return None
+    return section.get_editor_property("sub_sequence")
 
 
 def _frame_to_int(value):
@@ -264,24 +200,6 @@ def _get_sequence_playback_end(sequence):
     return None
 
 
-def _get_section_start_frame(section):
-    if hasattr(section, "get_start_frame"):
-        try:
-            return _frame_to_int(section.get_start_frame())
-        except Exception:
-            return None
-    return None
-
-
-def _get_section_end_frame(section):
-    if hasattr(section, "get_end_frame"):
-        try:
-            return _frame_to_int(section.get_end_frame())
-        except Exception:
-            return None
-    return None
-
-
 def _set_section_range(section, start_frame, end_frame):
     if start_frame is None or end_frame is None:
         return False
@@ -290,94 +208,11 @@ def _set_section_range(section, start_frame, end_frame):
         section.set_range(start_frame, end_frame)
         return True
 
-    range_applied = False
-
-    if hasattr(section, "set_start_frame"):
+    if hasattr(section, "set_start_frame") and hasattr(section, "set_end_frame"):
         section.set_start_frame(start_frame)
-        range_applied = True
-
-    if hasattr(section, "set_end_frame"):
         section.set_end_frame(end_frame)
-        range_applied = True
-
-    if hasattr(section, "set_start_frame_bounded"):
-        section.set_start_frame_bounded(False)
-
-    if hasattr(section, "set_end_frame_bounded"):
-        section.set_end_frame_bounded(False)
-
-    return range_applied
-
-
-def _get_section_row_index(section):
-    if hasattr(section, "get_row_index"):
-        try:
-            return int(section.get_row_index())
-        except Exception:
-            return None
-    return None
-
-
-def _set_section_row_index(section, row_index):
-    if row_index is None:
-        return False
-
-    if hasattr(section, "set_row_index"):
-        try:
-            section.set_row_index(row_index)
-            return True
-        except Exception:
-            return False
-
+        return True
     return False
-
-
-def _capture_old_subsequence_sections(master_sequence):
-    descriptors = []
-
-    for track in _get_sequence_tracks(master_sequence):
-        if not isinstance(track, unreal.MovieSceneSubTrack):
-            continue
-
-        for section in _get_track_sections(track):
-            sub_sequence = _get_subsequence_reference(section)
-            if not sub_sequence:
-                continue
-
-            old_reference_path = _get_package_path(sub_sequence.get_path_name())
-            descriptors.append(
-                {
-                    "old_reference_path": old_reference_path,
-                    "start_frame": _get_section_start_frame(section),
-                    "end_frame": _get_section_end_frame(section),
-                    "row_index": _get_section_row_index(section),
-                }
-            )
-
-    _log(f"Captured old subsequence sections: {len(descriptors)}")
-    return descriptors
-
-
-def _remove_all_subsequence_tracks(master_sequence):
-    removed_tracks = 0
-    cleared_sections = 0
-
-    for track in list(_get_sequence_tracks(master_sequence)):
-        if not isinstance(track, unreal.MovieSceneSubTrack):
-            continue
-
-        if _remove_sequence_track(master_sequence, track):
-            removed_tracks += 1
-            continue
-
-        _log_warning("Could not remove a MovieSceneSubTrack directly. Clearing its sections instead.")
-        for section in list(_get_track_sections(track)):
-            if _remove_track_section(track, section):
-                cleared_sections += 1
-
-    _log(f"Removed subsequence tracks: {removed_tracks}")
-    if cleared_sections:
-        _log_warning(f"Cleared subsequence sections from tracks that could not be removed: {cleared_sections}")
 
 
 def _get_relative_path(asset_path, root_path):
@@ -460,170 +295,126 @@ def _sort_subsequence_item(item):
 
 
 def _list_old_subsequence_assets(old_subsequence_root):
-    if not unreal.EditorAssetLibrary.does_directory_exist(old_subsequence_root):
+    library = unreal.EditorAssetLibrary
+    if not library.does_directory_exist(old_subsequence_root):
         _log_warning(f"Old SubSequences folder does not exist: {old_subsequence_root}")
-        return []
+        return {}
 
-    listed_assets = unreal.EditorAssetLibrary.list_assets(
-        old_subsequence_root,
-        recursive=True,
-        include_folder=False,
-    )
-
-    level_sequence_assets = []
-    for asset_path in listed_assets:
-        package_path = _get_package_path(asset_path)
-        if _is_level_sequence_asset(package_path):
-            level_sequence_assets.append(package_path)
-        else:
-            _log_warning(f"Skipping non-LevelSequence asset in SubSequences folder: {package_path}")
-
-    return level_sequence_assets
-
-
-def _duplicate_subsequence_assets(old_subsequence_root, new_subsequence_root, old_shot_name, new_shot_name):
-    old_subsequence_asset_paths = _list_old_subsequence_assets(old_subsequence_root)
-    if not old_subsequence_asset_paths:
-        _log_warning("No old subsequence Level Sequence assets were found to duplicate.")
-        return [], {}
-
-    duplicated_subsequence_items = []
-    old_to_new_package_path_map = {}
-
-    for old_asset_path in old_subsequence_asset_paths:
-        old_asset_name = _get_asset_name_from_package_path(old_asset_path)
-        new_asset_name = _replace_shot_name_in_asset_name(old_asset_name, old_shot_name, new_shot_name)
-        new_package_folder = _get_destination_subsequence_folder(
-            old_asset_path,
-            old_subsequence_root,
-            new_subsequence_root,
-            old_shot_name,
-            new_shot_name,
-            new_asset_name,
-        )
-        new_asset_path = f"{new_package_folder}/{new_asset_name}"
-
-        if unreal.EditorAssetLibrary.does_asset_exist(new_asset_path):
-            _log_error(f"Destination subsequence asset already exists: {new_asset_path}")
-            return [], {}
-
-        if not _ensure_folder(new_package_folder):
-            return [], {}
-
-        _log(f"Duplicating subsequence: {old_asset_path} -> {new_asset_path}")
-        duplicated_asset = unreal.EditorAssetLibrary.duplicate_asset(old_asset_path, new_asset_path)
-        if not duplicated_asset:
-            _log_error(f"Failed to duplicate subsequence asset: {old_asset_path} -> {new_asset_path}")
-            return [], {}
-
-        loaded_asset = unreal.EditorAssetLibrary.load_asset(new_asset_path)
-        if not loaded_asset or not isinstance(loaded_asset, unreal.LevelSequence):
-            _log_error(f"Duplicated asset is invalid or not a Level Sequence: {new_asset_path}")
-            return [], {}
-
-        if not unreal.EditorAssetLibrary.save_loaded_asset(loaded_asset):
-            _log_error(f"Failed to save duplicated subsequence: {new_asset_path}")
-            return [], {}
-
-        duplicated_subsequence_items.append((new_asset_path, loaded_asset))
-        _add_asset_path_variants(old_to_new_package_path_map, old_asset_path, new_asset_path)
-
-    duplicated_subsequence_items.sort(key=_sort_subsequence_item)
-    _log(f"Duplicated subsequence assets: {len(duplicated_subsequence_items)}")
-    return duplicated_subsequence_items, old_to_new_package_path_map
+    # list_assets returns object paths. A restored package can contain both the
+    # sequence and an old-name redirector. duplicate_asset works by package here.
+    sequences = {}
+    seen = set()
+    for asset_path in library.list_assets(old_subsequence_root, recursive=True, include_folder=False):
+        package = _get_package_path(asset_path)
+        key = package.casefold()
+        if key in seen:
+            _log(f"Skipping repeated object entry for package: {package}")
+            continue
+        seen.add(key)
+        asset = library.load_asset(package)
+        if not asset:
+            raise RuntimeError(f"Cannot inspect asset in SubSequences: {package}")
+        if not isinstance(asset, unreal.LevelSequence):
+            _log_warning(f"Skipping non-LevelSequence asset in SubSequences: {package}")
+            continue
+        if _get_package_path(asset.get_path_name()).casefold() != key:
+            _log(f"Skipping redirector to a different package: {package}")
+            continue
+        sequences[package] = asset
+    return sequences
 
 
-def _is_asset_path_within_root(asset_path, root_path):
-    package_path = _get_package_path(asset_path)
-    root_package_path = _get_package_path(root_path).rstrip("/")
-    return package_path == root_package_path or package_path.startswith(f"{root_package_path}/")
-
-
-def _remap_duplicated_subsequence_references(
-    duplicated_subsequence_items,
-    old_to_new_package_path_map,
-    old_subsequence_root,
-):
-    """
-    Replace references to old nested subsequences inside every duplicated sequence.
-
-    All subsequence assets must be duplicated before this runs so the complete
-    old-to-new path map is available, regardless of hierarchy depth.
-
-    Returns:
-        int: Number of references remapped, or -1 on failure.
-    """
-    remapped_references = 0
-
-    for parent_asset_path, parent_sequence in duplicated_subsequence_items:
-        parent_changed = False
-
-        for track in _get_sequence_tracks(parent_sequence):
-            if not isinstance(track, unreal.MovieSceneSubTrack):
-                continue
-
+def _subsequence_links(sequence):
+    for track in _get_sequence_tracks(sequence):
+        if isinstance(track, unreal.MovieSceneSubTrack):
             for section in _get_track_sections(track):
-                old_referenced_asset = _get_subsequence_reference(section)
-                if not old_referenced_asset:
-                    continue
+                target = _get_subsequence_reference(section)
+                if target:
+                    yield section, _get_package_path(target.get_path_name())
 
-                old_reference_path = _get_package_path(old_referenced_asset.get_path_name())
-                new_reference_path = old_to_new_package_path_map.get(old_reference_path)
-                if not new_reference_path:
-                    old_reference_object_path = _get_object_path_from_package_path(old_reference_path)
-                    new_reference_path = old_to_new_package_path_map.get(old_reference_object_path)
 
-                if not new_reference_path:
-                    if _is_asset_path_within_root(old_reference_path, old_subsequence_root):
-                        _log_error(
-                            "Duplicated subsequence still references an old-shot asset that was not duplicated: "
-                            f"{parent_asset_path} -> {old_reference_path}"
-                        )
-                        return -1
+def _plan_subsequence_copies(master, old_root, new_root, old_shot_name, new_shot_name):
+    sources = _list_old_subsequence_assets(old_root)
+    plan = {}
+    destinations = {}
+    for package, sequence in sources.items():
+        name = _replace_shot_name_in_asset_name(
+            _get_asset_name_from_package_path(package), old_shot_name, new_shot_name
+        )
+        folder = _get_destination_subsequence_folder(
+            package, old_root, new_root, old_shot_name, new_shot_name, name
+        )
+        destination = f"{folder}/{name}"
+        previous = destinations.get(destination.casefold())
+        if previous:
+            raise RuntimeError(f"Both {previous} and {package} would copy to {destination}")
+        if unreal.EditorAssetLibrary.does_asset_exist(destination):
+            raise RuntimeError(f"Destination subsequence asset already exists: {destination}")
+        destinations[destination.casefold()] = package
+        plan[package.casefold()] = (sequence, destination)
 
-                    # References outside the old shot's SubSequences folder are shared assets.
-                    continue
+    # An omitted local asset must not quietly become a link back to the old shot.
+    prefix = old_root.rstrip("/").casefold() + "/"
+    for parent in [master, *sources.values()]:
+        for _, path in _subsequence_links(parent):
+            if path.casefold().startswith(prefix) and path.casefold() not in plan:
+                raise RuntimeError(f"Missing local subsequence: {parent.get_path_name()} -> {path}")
+    _log(f"Planned {len(plan)} unique subsequence copies.")
+    return plan
 
-                new_referenced_asset = unreal.EditorAssetLibrary.load_asset(new_reference_path)
-                if not new_referenced_asset or not isinstance(new_referenced_asset, unreal.LevelSequence):
-                    _log_error(
-                        "Mapped nested subsequence is invalid or not a Level Sequence: "
-                        f"{old_reference_path} -> {new_reference_path}"
-                    )
-                    return -1
 
-                if not _set_subsequence_reference(section, new_referenced_asset):
-                    _log_error(
-                        "Failed to remap nested subsequence reference: "
-                        f"{parent_asset_path}: {old_reference_path} -> {new_reference_path}"
-                    )
-                    return -1
+def _duplicate_sequence(source, destination):
+    library = unreal.EditorAssetLibrary
+    package = _get_package_path(source.get_path_name())
+    _log(f"Duplicating Level Sequence: {package} -> {destination}")
+    if library.does_asset_exist(destination) or not library.duplicate_asset(package, destination):
+        raise RuntimeError(f"Failed to duplicate Level Sequence: {package} -> {destination}")
+    result = library.load_asset(destination)
+    if (not isinstance(result, unreal.LevelSequence)
+            or _get_package_path(result.get_path_name()).casefold() != destination.casefold()):
+        raise RuntimeError(f"Invalid duplicated Level Sequence: {destination}")
+    return result
 
-                remapped_asset = _get_subsequence_reference(section)
-                remapped_path = ""
-                if remapped_asset:
-                    remapped_path = _get_package_path(remapped_asset.get_path_name())
 
-                if remapped_path != _get_package_path(new_reference_path):
-                    _log_error(
-                        "Nested subsequence reference did not retain its remapped value: "
-                        f"{parent_asset_path}: expected {new_reference_path}, found {remapped_path or '<none>'}"
-                    )
-                    return -1
+def _remap_sequence_links(source, duplicate, copies):
+    """Keep the duplicate's sections (including offsets, flags and rows) intact."""
+    original = list(_subsequence_links(source))
+    current = list(_subsequence_links(duplicate))
+    if len(current) != len(original):
+        raise RuntimeError(f"Subsequence count changed while duplicating {source.get_path_name()}")
 
-                parent_changed = True
-                remapped_references += 1
-                _log(
-                    "Remapped nested subsequence reference: "
-                    f"{parent_asset_path}: {old_reference_path} -> {new_reference_path}"
-                )
+    for (_, source_path), (section, current_path) in zip(original, current):
+        target = copies.get(source_path.casefold())
+        # Assets outside this shot's SubSequences tree are deliberately shared.
+        expected = _get_package_path(target.get_path_name()) if target else source_path
+        if current_path.casefold() == expected.casefold():
+            continue
+        if not target or current_path.casefold() != source_path.casefold():
+            raise RuntimeError(f"Unexpected reference in {duplicate.get_path_name()}: {current_path}")
+        duplicate.modify()
+        section.modify()
+        if not _set_subsequence_reference(section, target):
+            raise RuntimeError(f"Failed to set subsequence reference: {expected}")
+        # SetSequence can silently decline an incompatible or locked edit.
+        actual = _get_subsequence_reference(section)
+        if not actual or _get_package_path(actual.get_path_name()).casefold() != expected.casefold():
+            raise RuntimeError(f"Subsequence reference did not stick: {source_path} -> {expected}")
+    return len(original)
 
-        if parent_changed and not unreal.EditorAssetLibrary.save_loaded_asset(parent_sequence):
-            _log_error(f"Failed to save remapped duplicated subsequence: {parent_asset_path}")
-            return -1
 
-    _log(f"Remapped nested subsequence references: {remapped_references}")
-    return remapped_references
+def _duplicate_subsequence_assets(plan):
+    copies = {}
+    for key, (source, destination) in plan.items():
+        if not _ensure_folder(destination.rsplit("/", 1)[0]):
+            raise RuntimeError(f"Cannot create folder for {destination}")
+        copies[key] = _duplicate_sequence(source, destination)
+
+    # A sequence can reference a sibling that sorts after it, even several levels deep.
+    for key, (source, destination) in plan.items():
+        _remap_sequence_links(source, copies[key], copies)
+        if not unreal.EditorAssetLibrary.save_loaded_asset(copies[key]):
+            raise RuntimeError(f"Failed to save duplicated subsequence: {destination}")
+    return copies
 
 
 def _try_set_editor_property(asset_object, property_name, value):
@@ -711,81 +502,19 @@ def _duplicate_shot_data_asset(old_shot_folder, new_shot_folder, old_shot_name, 
     )
 
 
-def _rebuild_master_subsequence_tracks(master_sequence, duplicated_subsequence_items, old_section_descriptors, old_to_new_package_path_map):
-    added_sections = 0
-
-    if old_section_descriptors:
-        for descriptor in old_section_descriptors:
-            old_reference_path = descriptor.get("old_reference_path", "")
-            new_asset_path = old_to_new_package_path_map.get(_get_package_path(old_reference_path))
-            if not new_asset_path:
-                new_asset_path = old_to_new_package_path_map.get(_get_object_path_from_package_path(_get_package_path(old_reference_path)))
-
-            if not new_asset_path:
-                _log_warning(f"Could not find duplicated subsequence for old reference: {old_reference_path}")
-                continue
-
-            new_subsequence_asset = unreal.EditorAssetLibrary.load_asset(new_asset_path)
-            if not new_subsequence_asset or not isinstance(new_subsequence_asset, unreal.LevelSequence):
-                _log_warning(f"New subsequence asset could not be loaded: {new_asset_path}")
-                continue
-
-            if _add_subsequence_to_master(
-                master_sequence,
-                new_subsequence_asset,
-                new_asset_path,
-                descriptor.get("start_frame"),
-                descriptor.get("end_frame"),
-                descriptor.get("row_index"),
-            ):
-                added_sections += 1
-
-    if added_sections:
-        _log(f"Rebuilt master using old master subsequence order. Added sections: {added_sections}")
-        return added_sections
-
-    _log_warning("No subsequences were rebuilt from old master references. Falling back to all duplicated subsequences.")
-    for new_asset_path, new_subsequence_asset in duplicated_subsequence_items:
-        playback_start = _get_sequence_playback_start(new_subsequence_asset)
-        playback_end = _get_sequence_playback_end(new_subsequence_asset)
-
-        if _add_subsequence_to_master(
-            master_sequence,
-            new_subsequence_asset,
-            new_asset_path,
-            playback_start,
-            playback_end,
-            None,
-        ):
-            added_sections += 1
-
-    _log(f"Fallback rebuilt master subsequences. Added sections: {added_sections}")
-    return added_sections
-
-
-def _add_subsequence_to_master(master_sequence, subsequence_asset, asset_path, start_frame, end_frame, row_index):
-    track = _add_subsequence_track(master_sequence)
-    if not track:
-        _log_error(f"Failed to create subsequence track for: {asset_path}")
-        return False
-
-    section = track.add_section()
-    if not section:
-        _log_error(f"Failed to create subsequence section for: {asset_path}")
-        return False
-
-    if not _set_subsequence_reference(section, subsequence_asset):
-        _log_error(f"Failed to assign subsequence asset to section: {asset_path}")
-        return False
-
-    if _set_section_range(section, start_frame, end_frame):
-        _log(f"Set section range {start_frame}-{end_frame} for: {asset_path}")
-    else:
-        _log_warning(f"Section range was not applied for: {asset_path}")
-
-    _set_section_row_index(section, row_index)
-    _log(f"Added subsequence to duplicated master: {asset_path}")
-    return True
+def _add_unlinked_subsequences(master, copies):
+    """Preserve the original fallback for a source master without any links."""
+    items = [(_get_package_path(asset.get_path_name()), asset) for asset in copies.values()]
+    for path, asset in sorted(items, key=_sort_subsequence_item):
+        track = _add_subsequence_track(master)
+        section = track.add_section() if track else None
+        if (not section or not _set_subsequence_reference(section, asset)
+                or _get_subsequence_reference(section) != asset):
+            raise RuntimeError(f"Failed to add subsequence to empty master: {path}")
+        start = _get_sequence_playback_start(asset)
+        end = _get_sequence_playback_end(asset)
+        if not _set_section_range(section, start, end):
+            raise RuntimeError(f"Failed to set subsequence range: {path}")
 
 
 def run(show_name, sequence_name, old_shot_name, new_shot_name):
@@ -864,58 +593,30 @@ def run(show_name, sequence_name, old_shot_name, new_shot_name):
             _log_error(f"Old master asset is invalid or not a Level Sequence: {old_master_sequence_path}")
             return False
 
-        old_section_descriptors = _capture_old_subsequence_sections(old_master_sequence)
-
-        _log(f"Duplicating master shot sequence: {old_master_sequence_path} -> {new_master_sequence_path}")
-        new_master_sequence = unreal.EditorAssetLibrary.duplicate_asset(old_master_sequence_path, new_master_sequence_path)
-        if not new_master_sequence:
-            _log_error(f"Failed to duplicate master shot sequence: {old_master_sequence_path} -> {new_master_sequence_path}")
-            return False
-
-        new_master_sequence = unreal.EditorAssetLibrary.load_asset(new_master_sequence_path)
-        if not new_master_sequence or not isinstance(new_master_sequence, unreal.LevelSequence):
-            _log_error(f"Duplicated master asset is invalid or not a Level Sequence: {new_master_sequence_path}")
-            return False
-
-        if not _ensure_folder(new_shot_folder):
-            return False
-
-        if not _ensure_folder(new_subsequence_root):
-            return False
-
-        _remove_all_subsequence_tracks(new_master_sequence)
-
-        duplicated_subsequence_items, old_to_new_package_path_map = _duplicate_subsequence_assets(
-            old_subsequence_root,
-            new_subsequence_root,
-            sanitized_old_shot_name,
-            sanitized_new_shot_name,
+        plan = _plan_subsequence_copies(
+            old_master_sequence, old_subsequence_root, new_subsequence_root,
+            sanitized_old_shot_name, sanitized_new_shot_name,
         )
+        if not _ensure_folder(new_shot_folder) or not _ensure_folder(new_subsequence_root):
+            return False
 
-        if old_to_new_package_path_map:
-            remapped_references = _remap_duplicated_subsequence_references(
-                duplicated_subsequence_items,
-                old_to_new_package_path_map,
-                old_subsequence_root,
-            )
-            if remapped_references < 0:
-                _log_error("Failed to remap nested subsequence references.")
-                return False
-
-            added_sections = _rebuild_master_subsequence_tracks(
-                new_master_sequence,
-                duplicated_subsequence_items,
-                old_section_descriptors,
-                old_to_new_package_path_map,
-            )
-            if duplicated_subsequence_items and added_sections <= 0:
-                _log_error("Duplicated subsequences were created, but none were added to the new master sequence.")
-                return False
-        else:
-            _log_warning("No subsequence mapping was created. The new master sequence will remain without subsequences.")
+        copies = _duplicate_subsequence_assets(plan)
+        new_master_sequence = _duplicate_sequence(old_master_sequence, new_master_sequence_path)
+        links = _remap_sequence_links(old_master_sequence, new_master_sequence, copies)
+        if not links and copies:
+            _log_warning("Source master has no subsequence links. Adding all copied sequences.")
+            _add_unlinked_subsequences(new_master_sequence, copies)
+            links = len(copies)
+        if not unreal.EditorAssetLibrary.save_loaded_asset(new_master_sequence):
+            _log_error(f"Failed to save duplicated master sequence: {new_master_sequence_path}")
+            return False
+        _log(f"Saved {len(copies)} subsequence assets and {links} master links.")
 
         master_start_frame = _get_sequence_playback_start(new_master_sequence)
         master_end_frame = _get_sequence_playback_end(new_master_sequence)
+        if master_end_frame is not None:
+            # Sequencer has an exclusive upper bound. Shot Data stores the last frame.
+            master_end_frame -= 1
 
         if unreal.EditorAssetLibrary.does_asset_exist(old_data_asset_path):
             duplicated_data_asset_path = _duplicate_shot_data_asset(
@@ -930,10 +631,6 @@ def run(show_name, sequence_name, old_shot_name, new_shot_name):
             if not duplicated_data_asset_path:
                 _log_error("Shot data asset duplicate failed.")
                 return False
-
-        if not unreal.EditorAssetLibrary.save_loaded_asset(new_master_sequence):
-            _log_error(f"Failed to save duplicated master sequence: {new_master_sequence_path}")
-            return False
 
         _log(f"Duplicated shot successfully: {new_master_sequence_path}")
         return True
