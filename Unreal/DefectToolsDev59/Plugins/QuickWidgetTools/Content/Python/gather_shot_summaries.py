@@ -40,6 +40,7 @@ def _parse_shot_name(asset_name):
 
     return {
         "sequence_prefix": match.group(1),
+        "group_number": int(match.group(2)),
         "shot_number": int(match.group(3)),
     }
 
@@ -265,7 +266,7 @@ def run(show_name, selected_sequence):
 
         valid_rows.append(
             (
-                parsed["shot_number"],
+                (parsed["group_number"], parsed["shot_number"]),
                 asset_name,
                 summary["start_frame"],
                 summary["end_frame"],
@@ -276,7 +277,7 @@ def run(show_name, selected_sequence):
     if not valid_rows:
         return _empty_result()
 
-    valid_rows.sort(key=lambda row: row[0])
+    valid_rows.sort(key=lambda row: (row[0], row[1]))
 
     for _, asset_name, start_frame, end_frame, level_path in valid_rows:
         shot_names.append(asset_name)

@@ -48,6 +48,7 @@ def _parse_shot_name(asset_name):
 
     return {
         "sequence_prefix": match.group(1),
+        "group_number": int(match.group(2)),
         "shot_number": int(match.group(3)),
     }
 
@@ -415,7 +416,7 @@ def run(show_name, selected_sequence):
             valid_rows.append(
                 (
                     expected_sequence_prefix,
-                    parsed["shot_number"],
+                    (parsed["group_number"], parsed["shot_number"]),
                     asset_name,
                     cached_data["start_frame"],
                     cached_data["end_frame"],
