@@ -39,6 +39,9 @@ class Session:
     updated_at: str = field(default_factory=timestamp)
     messages: list[Message] = field(default_factory=list)
     draft: str = ""
+    portal_profile: str = ""
+    pending_id: str = ""
+    retry_id: str = ""
 
     def add(self, role: str, content: str) -> Message:
         message = Message(role, content)
@@ -106,7 +109,17 @@ class Store:
                     raise ValueError(f"Invalid message {name}")
             datetime.fromisoformat(raw["created_at"])
             messages.append(Message(**{key: raw[key] for key in ("role", "content", "created_at", "id")}))
-        return Session(**{key: value[key] for key in ("id", "title", "created_at", "updated_at", "draft")}, messages=messages)
+        profile = value.get("portal_profile", "")
+        pending = value.get("pending_id", "")
+        retry = value.get("retry_id", "")
+        if not all(isinstance(item, str) for item in (profile, pending, retry)):
+            raise ValueError("Invalid portal state")
+        if pending and (not messages or messages[-1].role != "user" or pending != messages[-1].id):
+            raise ValueError("Invalid pending message")
+        if retry and (pending or str(UUID(retry)) != retry):
+            raise ValueError("Invalid draft request ID")
+        return Session(**{key: value[key] for key in ("id", "title", "created_at", "updated_at", "draft")},
+                       messages=messages, portal_profile=profile, pending_id=pending, retry_id=retry)
 
     def list_sessions(self) -> list[Session]:
         sessions = []

@@ -26,6 +26,7 @@ class Response(io.BytesIO):
 class FakeOpener:
     def __init__(self):
         self.requests = []
+        self.rows = []
 
     def open(self, request, timeout):
         self.requests.append(request)
@@ -37,12 +38,12 @@ class FakeOpener:
         elif path == "chats/":
             body = {"chat": {"id": CHAT_ID}}
         elif path == f"chats/{CHAT_ID}/messages/":
+            turn = json.loads(request.data)
+            self.rows.extend([{"role": "user", "content": turn["message"], "request_id": turn["request_id"]},
+                              {"role": "assistant", "content": "Try checking the log."}])
             body = {"chat": {"status": "running", "messages": []}}
         elif path == f"chats/{CHAT_ID}/":
-            body = {"chat": {"status": "idle", "messages": [
-                {"role": "user", "content": "Help"},
-                {"role": "assistant", "content": "Try checking the log."},
-            ]}}
+            body = {"chat": {"status": "idle", "messages": self.rows}}
         else:
             raise AssertionError(path)
         return Response(json.dumps(body).encode())

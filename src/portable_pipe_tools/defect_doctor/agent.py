@@ -1,4 +1,4 @@
-"""The Hermes integration boundary; this build deliberately has no remote endpoint.
+"""Agent boundary for local notes and portal-backed text chat.
 
 An adapter supplies text deltas from reply(). The GUI runs that iterator on a
 worker thread and owns persistence. Computer-control requests need a separate,
@@ -21,8 +21,8 @@ class AgentClient(Protocol):
 
 
 class DisconnectedAgent:
-    name = "Hermes"
+    name = "Doctor"
     connected = False
 
     def reply(self, messages: Sequence[Message], cancel: Event) -> Iterable[str]:
-        raise ConnectionError("Hermes is not connected yet. Your message is saved locally.")
+        raise ConnectionError("Connect to the portal to send messages to Doctor.")

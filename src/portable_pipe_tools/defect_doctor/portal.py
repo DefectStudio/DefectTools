@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from http.client import HTTPException
 from pathlib import Path
 from threading import Event
 from uuid import UUID
@@ -21,7 +22,12 @@ MAX_RESPONSE_BYTES = 1024 * 1024
 
 
 class PortalError(ConnectionError):
-    pass
+    """Whether a turn reached the portal is independent of service availability."""
+
+    def __init__(self, message: str, *, kind="request", delivery="unsent"):
+        super().__init__(message)
+        self.kind = kind
+        self.delivery = delivery
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -47,18 +53,21 @@ def validate_portal_url(value: str) -> str:
 
 class PortalAgent:
     name = "Doctor"
-    connected = True
+    connected = False
 
     def __init__(self, portal_url: str, token: str, data_dir: Path):
         self.portal_url = validate_portal_url(portal_url)
         if not TOKEN_PATTERN.fullmatch(token):
             raise ValueError("The desktop key is not valid.")
         self.token = token
-        self.map_path = Path(data_dir) / f"portal-chats-{hashlib.sha256(token.encode()).hexdigest()[:16]}.json"
+        self.profile = hashlib.sha256(token.encode()).hexdigest()[:16]
+        self.map_path = Path(data_dir) / f"portal-chats-{self.profile}.json"
         self.opener = build_opener(_NoRedirect)
 
     def _request(self, method: str, path: str, payload: dict | None = None) -> dict:
-        body = json.dumps(payload).encode("utf-8") if payload is not None else None
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
+        sending = method == "POST" and path.endswith("/messages/")
+        unresolved = "unknown" if sending else "unsent"
         request = Request(
             self.portal_url + "/doctor/api/" + path,
             data=body, method=method,
@@ -69,29 +78,40 @@ class PortalAgent:
             with self.opener.open(request, timeout=12) as response:
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
         except HTTPError as exc:
-            if exc.code == 401:
-                raise PortalError("Desktop sign-in expired. Create a new key in the portal.") from None
-            try:
-                error = json.loads(exc.read(4096)).get("error")
-            except (ValueError, AttributeError, UnicodeError):
-                error = None
-            raise PortalError(error if isinstance(error, str) and error else f"Doctor portal returned HTTP {exc.code}.") from None
-        except (URLError, TimeoutError, OSError) as exc:
-            if method == "POST" and path.endswith("/messages/"):
-                raise PortalError("The connection dropped while sending. Check this chat in the portal before trying again.") from exc
-            raise PortalError("Could not reach the Doctor portal. Check your connection.") from exc
+            with exc:
+                if exc.code in (401, 403):
+                    raise PortalError("Sign in again with a new desktop key.", kind="auth") from None
+                try:
+                    details = json.loads(exc.read(4096))
+                except (ValueError, OSError, HTTPException):
+                    details = {}
+                if not isinstance(details, dict):
+                    details = {}
+                error = details.get("error")
+                kind = "offline" if exc.code >= 500 else "request"
+                rejected = exc.code in (400, 404, 405, 413, 422, 429) or details.get("code") in (
+                    "not_connected", "request_pending", "invalid_message", "invalid_request", "quota_exceeded",
+                )
+                raise PortalError(error[:300] if isinstance(error, str) and error else
+                                  f"Doctor portal returned HTTP {exc.code}.", kind=kind,
+                                  delivery="unsent" if rejected else unresolved) from None
+        except (URLError, TimeoutError, OSError, HTTPException) as exc:
+            raise PortalError("Could not reach the Doctor portal.", kind="offline", delivery=unresolved) from exc
         if len(raw) > MAX_RESPONSE_BYTES:
-            raise PortalError("The Doctor portal returned too much data.")
+            raise PortalError("This chat is too large to load. Open it in the portal.", delivery=unresolved)
         try:
             result = json.loads(raw)
         except (ValueError, UnicodeError):
-            raise PortalError("The Doctor portal returned an invalid response.") from None
+            raise PortalError("The Doctor portal returned an invalid response.", delivery=unresolved) from None
         if not isinstance(result, dict):
-            raise PortalError("The Doctor portal returned an invalid response.")
+            raise PortalError("The Doctor portal returned an invalid response.", delivery=unresolved)
         return result
 
     def status(self) -> dict:
-        return self._request("GET", "status/")
+        value = self._request("GET", "status/")
+        if type(value.get("connected")) is not bool:
+            raise PortalError("The portal did not confirm Doctor’s status.", kind="offline")
+        return value
 
     def _chat_map(self) -> dict[str, str]:
         try:
@@ -107,65 +127,124 @@ class PortalAgent:
     def has_chat(self, first_message_id: str) -> bool:
         return first_message_id in self._chat_map()
 
-    def reply(self, messages: tuple[Message, ...], cancel: Event):
-        if cancel.is_set() or not messages or messages[-1].role != "user":
-            return
-        first_id = messages[0].id
+    def _lookup(self, first_id: str) -> str | None:
+        chat_id = self._chat_map().get(first_id)
+        if chat_id is None:
+            return None
+        try:
+            return str(UUID(chat_id))
+        except (TypeError, ValueError):
+            raise PortalError("The local portal chat link is invalid.") from None
+
+    def _create(self, first_id: str) -> str:
         mapping = self._chat_map()
-        chat_id = mapping.get(first_id)
-        if not chat_id:
-            if len(messages) != 1:
-                raise PortalError("This is an older local conversation. Start a new session to chat with Doctor online.")
-            chat = self._request("POST", "chats/", {}).get("chat")
-            try:
-                chat_id = str(UUID(chat["id"]))
-            except (TypeError, ValueError, KeyError):
-                raise PortalError("The Doctor portal returned an invalid chat ID.") from None
-            mapping[first_id] = chat_id
-            try:
-                Store._write(self.map_path, mapping)
-            except OSError as exc:
-                raise PortalError("Could not save the portal chat link. Your message was not sent.") from exc
+        chat = self._request("POST", "chats/", {}).get("chat")
+        try:
+            chat_id = str(UUID(chat["id"]))
+        except (TypeError, ValueError, KeyError, AttributeError):
+            raise PortalError("The Doctor portal returned an invalid chat ID.") from None
+        mapping[first_id] = chat_id
+        try:
+            Store._write(self.map_path, mapping)
+        except OSError as exc:
+            raise PortalError("Could not save the portal chat link. Your message was not sent.") from exc
+        return chat_id
+
+    @staticmethod
+    def _rows(chat):
+        rows = chat.get("messages") if isinstance(chat, dict) else None
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise PortalError("The Doctor portal returned an invalid conversation.")
+        return rows
+
+    @staticmethod
+    def _position(rows, request_id):
+        return next((i for i, row in enumerate(rows)
+                     if row.get("role") == "user" and row.get("request_id") == request_id), None)
+
+    def _follow(self, chat_id, chat, latest, cancel):
+        # Never re-submit from this loop, including after a timeout or a restart.
+        while not cancel.is_set():
+            if not isinstance(chat, dict):
+                raise PortalError("Check this conversation in the portal.", delivery="unknown")
+            status = chat.get("status")
+            rows = self._rows(chat)
+            index = self._position(rows, latest.id)
+            if index is not None:
+                if rows[index].get("content") != latest.content:
+                    raise PortalError("This message differs from the portal. Open the original chat.", delivery="unknown")
+                for row in rows[index + 1:]:
+                    if row.get("role") == "user":
+                        raise PortalError("A newer turn is in the portal. Check the chat there.", delivery="accepted")
+                    if row.get("role") == "assistant" and isinstance(row.get("content"), str):
+                        return row["content"]
+            if status == "failed":
+                raise PortalError("Doctor could not complete the reply. Check this chat in the portal.",
+                                  delivery="accepted")
+            if status in {"unknown", "waiting_for_approval"}:
+                raise PortalError("Doctor needs attention. Open this chat in the portal.", delivery="unknown")
+            if status != "running":
+                raise PortalError("Could not match a reply to this message. Check the portal.", delivery="unknown")
+            if cancel.wait(1):
+                break
+            chat = self._request("GET", f"chats/{chat_id}/").get("chat")
+        return None
+
+    def reply(self, messages: tuple[Message, ...], cancel: Event, *, check_only=False):
+        if not messages or messages[-1].role != "user":
+            return
+        latest, first_id = messages[-1], messages[0].id
         if cancel.is_set():
             return
         try:
-            chat_id = str(UUID(chat_id))
-        except (TypeError, ValueError):
-            raise PortalError("The local portal chat link is invalid.") from None
-        if len(messages) > 1:
-            remote_chat = self._request("GET", f"chats/{chat_id}/").get("chat")
-            remote_messages = remote_chat.get("messages") if isinstance(remote_chat, dict) else None
-            if not isinstance(remote_messages, list):
-                raise PortalError("The Doctor portal returned an invalid conversation.")
-            remote_user_turns = sum(isinstance(row, dict) and row.get("role") == "user" for row in remote_messages)
-            local_previous_turns = sum(message.role == "user" for message in messages[:-1])
-            if remote_user_turns != local_previous_turns:
-                raise PortalError("This local chat differs from the portal. Check the website before sending another message.")
-        latest = messages[-1]
+            chat_id = self._lookup(first_id)
+        except PortalError as exc:
+            if check_only:
+                exc.delivery = "unknown"
+            raise
+        if not chat_id:
+            if len(messages) != 1:
+                raise PortalError("This is an older local conversation. Start a new session to chat with Doctor online.")
+            if check_only:
+                raise PortalError("The message was not submitted. Review your draft and send when ready.")
+            chat_id = self._create(first_id)
+        else:
+            try:
+                chat = self._request("GET", f"chats/{chat_id}/").get("chat")
+                rows = self._rows(chat)
+            except PortalError as exc:
+                if check_only:
+                    exc.delivery = "unknown"
+                raise
+            if self._position(rows, latest.id) is not None:
+                try:
+                    value = self._follow(chat_id, chat, latest, cancel)
+                except PortalError as exc:
+                    if exc.delivery == "unsent":
+                        exc.delivery = "unknown"
+                    raise
+                if value is not None:
+                    yield value
+                return
+            prior = [(m.id, m.content) for m in messages[:-1] if m.role == "user"]
+            actual = [(row.get("request_id"), row.get("content")) for row in rows if row.get("role") == "user"]
+            if actual != prior:
+                raise PortalError("This local chat differs from the portal. Check the website before sending another message.",
+                                  delivery="unknown" if check_only else "unsent")
+            if check_only:
+                raise PortalError("The portal has no record of this send. Review your draft before retrying.")
+            if chat.get("pending") or chat.get("status") in {"running", "waiting_for_approval", "unknown"}:
+                raise PortalError("Finish the current request in the portal before sending again.")
+        if cancel.is_set():
+            return
         result = self._request("POST", f"chats/{chat_id}/messages/", {
             "message": latest.content, "request_id": latest.id,
         })
-        while not cancel.is_set():
-            chat = result.get("chat")
-            if not isinstance(chat, dict):
-                raise PortalError("The Doctor portal returned an invalid chat.")
-            status = chat.get("status")
-            if status == "idle":
-                rows = chat.get("messages", [])
-                if not isinstance(rows, list):
-                    raise PortalError("The Doctor portal returned an invalid conversation.")
-                last_user = max((i for i, row in enumerate(rows) if isinstance(row, dict) and row.get("role") == "user"), default=-1)
-                replies = [row.get("content") for row in rows[last_user + 1:] if isinstance(row, dict) and row.get("role") == "assistant"]
-                if replies and isinstance(replies[-1], str):
-                    yield replies[-1]
-                    return
-                raise PortalError("Doctor finished without a reply. Check this chat in the portal.")
-            if status == "failed":
-                raise PortalError("Doctor could not complete the reply. Check this chat in the portal.")
-            if status in {"unknown", "waiting_for_approval"}:
-                raise PortalError("Doctor needs attention in the portal. Open this chat there before trying again.")
-            if status != "running":
-                raise PortalError("The Doctor portal returned an unknown chat status.")
-            if cancel.wait(1):
-                return
-            result = self._request("GET", f"chats/{chat_id}/")
+        try:
+            value = self._follow(chat_id, result.get("chat"), latest, cancel)
+        except PortalError as exc:
+            if exc.delivery == "unsent":
+                exc.delivery = "unknown"
+            raise
+        if value is not None:
+            yield value
