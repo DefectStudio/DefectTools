@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 
 import pytest
 
@@ -60,26 +61,32 @@ while user.GetMessageW(c.byref(m),0,0,0)>0:
 """
 
 
-@pytest.fixture()
-def native():
+@contextmanager
+def sample_process(code):
     from portable_pipe_tools.defect_doctor.win32_window import WindowsDriver
     python = getattr(sys, "_base_executable", sys.executable)
-    proc = subprocess.Popen([python, "-B", "-c", _FIXTURE], stdout=subprocess.PIPE, text=True)
+    proc = subprocess.Popen([python, "-B", "-c", code], stdout=subprocess.PIPE, text=True)
     try:
         pid, width, height = json.loads(proc.stdout.readline())
         driver = WindowsDriver()
         window, = (win for win in driver.windows() if win.process == pid and win.title == "Doctor synthetic control test")
         assert pid == proc.pid
         time.sleep(.2)  # Let the fixture paint its native child windows.
-        shot = driver.capture(window)
-        sx, sy = shot.pixels.width / width, shot.pixels.height / height
-        assert max(shot.pixels.crop((300, 165, 440, 225)).convert("L").getextrema()) > 100
-        yield driver, shot, proc, sx, sy
+        yield driver, window, proc, width, height
     finally:
         if proc.poll() is None:
             proc.terminate()
         proc.wait(timeout=4)
         proc.stdout.close()
+
+
+@pytest.fixture()
+def native():
+    with sample_process(_FIXTURE) as (driver, window, proc, width, height):
+        shot = driver.capture(window)
+        sx, sy = shot.pixels.width / width, shot.pixels.height / height
+        assert max(shot.pixels.crop((300, 165, 440, 225)).convert("L").getextrema()) > 100
+        yield driver, shot, proc, sx, sy
 
 
 def prepared(native, action):
@@ -109,3 +116,27 @@ def test_native_scroll(native, action, delta):
     review.finish(driver.capture(review.approve()), driver)
     name, amount = json.loads(proc.stdout.readline())
     assert (name, amount) == ("wheel", delta)
+
+
+def test_another_window_covering_target_is_never_captured_or_clicked(native):
+    driver, shot, proc, _, _ = native
+    data = Snapshot.from_shot(shot).jpeg
+    alternate = _FIXTURE.replace('"Connect"', '"Cancel"').replace('"Project settings"', '"Overlay fixture"')
+    with sample_process(alternate) as (_, overlay, *_):
+        other = Snapshot.from_shot(driver.capture(overlay)).jpeg
+        assert other != data
+        assert Snapshot.from_shot(driver.capture(shot.window)).jpeg == data
+        review = prepared(native, "click")
+        review.finish(driver.capture(review.approve()), driver)
+        assert json.loads(proc.stdout.readline()) == ["clicked", 13]
+        assert Snapshot.from_shot(driver.capture(overlay)).jpeg == other
+
+
+def test_reject_capture_protected_and_closed_windows():
+    protected = _FIXTURE.replace("user.ShowWindow(root,4)",
+                                 "user.ShowWindow(root,4)\nassert user.SetWindowDisplayAffinity(root,0x11)")
+    with sample_process(protected) as (driver, window, *_):
+        with pytest.raises(WindowError):
+            driver.capture(window)
+    with pytest.raises(WindowError):
+        driver.capture(window)
