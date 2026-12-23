@@ -79,6 +79,7 @@ class PortalAgent:
             headers={"Authorization": f"Bearer {self.token}", "Accept": "application/json",
                      "User-Agent": f"DefectDoctor/{__version__}",
                      **({"X-Doctor-File-Review": "1"} if file_capability else {}),
+                     **({"X-Doctor-Anchorpoint-Logs": "1"} if sending and file_capability else {}),
                      **({"Content-Type": "application/json"} if body is not None else {})},
         )
         try:

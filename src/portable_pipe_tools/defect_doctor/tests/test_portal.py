@@ -121,6 +121,7 @@ def test_doctor_chat_describes_only_available_file_review(tmp_path, enabled):
         def open(self, request, timeout):
             if request.full_url.endswith("/status/"):
                 assert request.get_header("X-doctor-file-review") == "1"
+                assert not request.get_header("X-doctor-anchorpoint-logs")
                 return Response(json.dumps({"connected": True, "file_help": enabled}).encode())
             return super().open(request, timeout)
 
@@ -131,4 +132,5 @@ def test_doctor_chat_describes_only_available_file_review(tmp_path, enabled):
     list(agent.reply((first,), Event()))
     request = next(item for item in agent.opener.requests if item.full_url.endswith("/messages/"))
     assert (request.get_header("X-doctor-file-review") == "1") is enabled
+    assert (request.get_header("X-doctor-anchorpoint-logs") == "1") is enabled
     assert set(json.loads(request.data)) == {"message", "request_id"}

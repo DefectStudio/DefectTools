@@ -141,7 +141,7 @@ class Preview:
     sources: tuple[str, ...] = ()
 
 
-# A local first pass. The person still reviews the text before sharing.
+# A local first pass. Automatic Anchorpoint reviews apply a second filter.
 _CREDENTIAL = re.compile(
     r"""(?ix)\b(?:authorization|cookie|set-cookie|password|passwd|passphrase|"""
     r"""(?:access|refresh|id|auth|api|session|private|client|secret)[_-]?(?:key|token|secret|id)|"""
@@ -158,7 +158,7 @@ _MASK = "[hidden]"
 
 def redact(value: str) -> str:
     """Drop entire credential lines and blocks before excerpting large text."""
-    if "PRIVATE KEY-----" in value:
+    if "PRIVATE KEY-----" in value.upper():
         raise FileProblem("This selection appears to contain a private key. Choose a different log.")
     return "\n".join(_MASK if _CREDENTIAL.search(line) else _INLINE.sub(_MASK, line)
                      for line in value.split("\n"))

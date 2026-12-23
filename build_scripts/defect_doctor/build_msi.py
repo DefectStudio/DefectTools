@@ -50,7 +50,7 @@ def build():
             (app.parent / "__init__.py").touch()
             for module in ("__init__", "agent", "app", "credentials", "portal", "storage",
                            "window_dialog", "window_help", "win32_window",
-                           "file_access", "file_dialog", "file_help", "win32_files"):
+                           "anchorpoint", "file_access", "file_dialog", "file_help", "win32_files"):
                 shutil.copyfile(APP / f"{module}.py", app / f"{module}.py")
             sys.path.insert(0, str(source))
             launcher = Path(folder) / "doctor_main.py"

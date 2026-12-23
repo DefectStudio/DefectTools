@@ -355,3 +355,217 @@ def test_unavailable_folder_falls_back_to_picker(client, tmp_path, monkeypatch):
     assert not sent and not dlg.folders
     assert "unavailable" in dlg.notice.cget("text")
     assert dlg.files_button.winfo_viewable()
+
+
+@pytest.fixture
+def anchor_client(client, tmp_path, monkeypatch):
+    app, sent = client
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    path = tmp_path / "Anchorpoint Software" / "Anchorpoint" / "logs" / "ap.log"
+    path.parent.mkdir(parents=True)
+    path.write_text("Authorization: Bearer artificial\nSync failed synthetic marker\n")
+    reads, chat = [], []
+    original = file_access.preview_files
+
+    def track(paths):
+        reads.extend(paths)
+        assert tuple(paths) == (path,)
+        return original(paths)
+
+    def reply(messages, cancel, **kwargs):
+        chat.append(messages[-1].content)
+        yield "I can use the latest errors. May I check your Anchorpoint log?"
+
+    monkeypatch.setattr(file_access, "preview_files", track)
+    monkeypatch.setattr(app.agent, "reply", reply)
+    app._connected(app.agent, {"connected": True, "window_help": True, "file_help": True})
+    return app, sent, path, reads, chat
+
+
+def type_message(app, message):
+    app.composer.insert("1.0", message)
+    app.root.update()
+
+
+def test_direct_log_review_no_extra_click_no_chat_no_replay(anchor_client):
+    app, sent, path, reads, chat = anchor_client
+    type_message(app, "Get my Anchorpoint logs")
+    assert app.action_button.cget("text") == "Review log"
+    assert "OpenAI" in app.hint.cget("text")
+    assert not (reads or sent or chat)
+    app._enter()
+    app._enter()
+    dlg = app.file_dialog
+    pump(app.root, lambda: dlg.state.cget("text") == "Review complete")
+    assert reads == [path] and len(sent) == 1 and not chat
+    assert sent[0]["text"] == "Sync failed synthetic marker"
+    assert "Anchorpoint" in sent[0]["goal"] and str(path.parent) not in str(sent)
+    assert not app.session.messages and not app.session.draft
+    assert not app.composer.get("1.0", "end-1c")
+    assert "Check the project" in dlg.text.get("1.0", "end-1c")
+    dlg.stop()
+    app._show_session()
+    app._connected(app.agent, {"connected": True, "file_help": True})
+    app.root.update()
+    assert reads == [path] and len(sent) == 1 and app.file_dialog is None
+
+
+@pytest.mark.parametrize("allow", [False, True])
+def test_doctor_suggestion_waits_for_local_consent(anchor_client, allow):
+    app, sent, path, reads, chat = anchor_client
+    type_message(app, "Anchorpoint won't sync")
+    app.submit()
+    pump(app.root, lambda: not app.busy)
+    dlg = app.file_dialog
+    assert dlg is not None and not (reads or sent)
+    assert "OpenAI" in dlg.disclosure.cget("text")
+    assert "ap.log" in dlg.log_path.cget("text")
+    if allow:
+        pump(app.root, lambda: dlg.allow_button.cget("state") == "normal")
+        assert not (reads or sent)
+        dlg.allow_button.invoke()
+        pump(app.root, lambda: dlg.state.cget("text") == "Review complete")
+        assert len(sent) == 1 and reads == [path]
+        dlg.stop()
+    else:
+        dlg.decline_button.invoke()
+        assert app.file_dialog is None and not (reads or sent)
+    assert chat == ["Anchorpoint won't sync"]
+    app._show_session()
+    app.root.update()
+    assert not app.file_dialog and len(sent) == int(allow)
+    assert all("synthetic marker" not in msg.content for msg in app.session.messages)
+
+
+def test_fresh_context_only_for_follow_up(anchor_client):
+    app, sent, path, reads, chat = anchor_client
+    type_message(app, "Anchorpoint keeps crashing")
+    app.submit()
+    pump(app.root, lambda: not app.busy)
+    app.file_dialog.stop()
+    type_message(app, "get the logs")
+    assert app.action_button.cget("text") == "Review log"
+    app.submit()
+    pump(app.root, lambda: len(sent) == 1)
+    assert reads == [path] and len(chat) == 1
+    app.file_dialog.stop()
+    app._show_session()
+    type_message(app, "get the logs")
+    assert app.action_button.cget("text") == "Send"
+
+
+def test_pending_and_assistant_text_cannot_authorize(anchor_client):
+    app, sent, path, reads, chat = anchor_client
+    app.session.pending_id = app.session.add("user", "Get my Anchorpoint logs").id
+    app._start_reply(check_only=True)
+    pump(app.root, lambda: not app.busy)
+    assert not (reads or sent or app.file_dialog)
+    type_message(app, "How do I get the Anchorpoint logs?")
+    app.submit()
+    pump(app.root, lambda: not app.busy)
+    assert not (reads or sent)
+    app.file_dialog.stop()
+    assert len(chat) == 2
+
+
+def test_missing_log_falls_back_without_directory_listing(anchor_client, monkeypatch):
+    app, sent, path, reads, chat = anchor_client
+    path.unlink()
+    monkeypatch.setattr(file_access, "list_folder", lambda *_: pytest.fail("scanned"))
+    type_message(app, "Check the Anchorpoint logs")
+    app.submit()
+    dlg = app.file_dialog
+    pump(app.root, lambda: hasattr(dlg, "folder_button"))
+    assert "Nothing was sent" in dlg.notice.cget("text")
+    assert dlg.files_button.winfo_viewable()
+    assert reads == [path] and not sent and not chat
+
+
+def test_close_before_local_read_finishes_prevents_send(anchor_client, monkeypatch):
+    app, sent, path, reads, chat = anchor_client
+    started, release, finished = threading.Event(), threading.Event(), threading.Event()
+
+    def waiting(paths):
+        started.set()
+        release.wait(2)
+        finished.set()
+        return file_access.Preview("excerpt", "synthetic", 1, False)
+
+    monkeypatch.setattr(file_access, "preview_files", waiting)
+    type_message(app, "Please read my Anchorpoint log")
+    app.submit()
+    pump(app.root, started.is_set)
+    app.file_dialog.stop()
+    release.set()
+    pump(app.root, finished.is_set)
+    assert not sent and app.file_dialog is None
+
+
+def test_disabled_file_review_blocks_direct_read(anchor_client):
+    app, sent, path, reads, chat = anchor_client
+    app.files_available = False
+    type_message(app, "Get my Anchorpoint logs")
+    app.submit()
+    app.root.update()
+    assert not (reads or sent or chat or app.file_dialog)
+    assert "unavailable" in app.status.get().lower()
+
+
+def test_follow_up_context_expires_and_does_not_change_a_draft(anchor_client, monkeypatch):
+    from portable_pipe_tools.defect_doctor import app as ui
+    app, sent, path, reads, chat = anchor_client
+    type_message(app, "Anchorpoint keeps crashing")
+    app.submit()
+    pump(app.root, lambda: not app.busy)
+    app.file_dialog.stop()
+    now = time.monotonic()
+    monkeypatch.setattr(ui, "monotonic", lambda: now + 601)
+    type_message(app, "get the logs")
+    assert app.action_button.cget("text") == "Send"
+    assert not (sent or reads)
+
+
+def test_preview_shortcut_never_sends_without_manual_approval(anchor_client):
+    app, sent, path, reads, chat = anchor_client
+    dlg = start(app)
+    dlg.ap_button.invoke()
+    pump(app.root, lambda: dlg.review is not None)
+    assert reads == [path] and not (sent or chat)
+    assert "synthetic marker" in dlg.text.get("1.0", "end-1c")
+    assert "artificial" not in dlg.text.get("1.0", "end-1c")
+    dlg.back.invoke()
+    assert dlg.review is None and not sent
+
+
+def test_doctor_prompt_can_be_declined_at_small_sizes(anchor_client):
+    app, sent, path, reads, chat = anchor_client
+    app.open_file_help(log_mode="ask")
+    dlg = app.file_dialog
+    dlg.scale = 2
+    dlg.dialog.geometry("660x530+0+0")
+    app.root.update()
+    for item in [dlg.disclosure, dlg.log_path, dlg.allow_button, dlg.decline_button]:
+        assert item.winfo_viewable()
+        assert item.winfo_width() >= item.winfo_reqwidth() - 2
+        assert item.winfo_height() >= item.winfo_reqheight() - 2
+    dlg.decline_button.invoke()
+    assert not (sent or reads)
+
+
+def test_service_failure_does_not_retry(anchor_client, monkeypatch):
+    from portable_pipe_tools.defect_doctor.portal import PortalError
+    app, sent, path, reads, chat = anchor_client
+
+    def fail(payload):
+        sent.append(payload)
+        raise PortalError("simulated", kind="offline")
+
+    monkeypatch.setattr(app.agent, "file_help", fail)
+    type_message(app, "Get Anchorpoint logs")
+    app.submit()
+    dlg = app.file_dialog
+    pump(app.root, lambda: hasattr(dlg, "folder_button"))
+    assert "retried" in dlg.notice.cget("text")
+    assert len(sent) == 1 and reads == [path]
+    dlg._read_anchorpoint()
+    assert len(sent) == 1 and reads == [path]

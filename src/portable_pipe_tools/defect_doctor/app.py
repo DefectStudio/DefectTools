@@ -12,8 +12,10 @@ import tkinter as tk
 import webbrowser
 from datetime import datetime
 from pathlib import Path
+from time import monotonic
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
+from . import anchorpoint
 from .agent import AgentClient, DisconnectedAgent
 from .credentials import delete_connection, load_connection, save_connection
 from .portal import DEFAULT_PORTAL_URL, PortalAgent, PortalError, validate_portal_url
@@ -344,6 +346,7 @@ class DoctorApp:
         self.transcript.see("end")
 
     def _show_session(self):
+        self.log_topic_until = 0
         if self.draft_timer is not None:
             self.root.after_cancel(self.draft_timer)
             self.draft_timer = None
@@ -365,6 +368,7 @@ class DoctorApp:
         if self.draft_timer is not None:
             self.root.after_cancel(self.draft_timer)
         self.draft_timer = self.root.after(400, self._save_draft)
+        self._draft_action()
 
     def _persist(self, session: Session) -> bool:
         try:
@@ -441,7 +445,23 @@ class DoctorApp:
                 and self._session_matches() and not self.session.pending_id
                 and not (self.busy or self.checking or self.closed or self.sign_in_needed))
 
-    def open_file_help(self):
+    def _draft_action(self):
+        if (self.busy or self.checking or self.sign_in_needed or self.session.pending_id
+                or not self.agent.connected or not isinstance(self.agent, PortalAgent)
+                or not self._session_matches()):
+            return
+        content = self.composer.get("1.0", "end-1c").strip()
+        direct = anchorpoint.requested(content, in_context=monotonic() < self.log_topic_until)
+        if direct and self._can_share(files=True):
+            action, hint = "Review log", "Sends one filtered Anchorpoint log excerpt to Doctor via OpenAI."
+        elif direct:
+            action, hint = "Review log", "File review unavailable. Nothing will be read."
+        else:
+            action, hint = "Send", "Enter to send  ·  Shift+Enter for a new line"
+        self.action_button.configure(text=action)
+        self.hint.configure(text=hint)
+
+    def open_file_help(self, *, log_mode=None):
         if not self._can_share(files=True):
             return
         from .file_dialog import FileDialog
@@ -452,8 +472,9 @@ class DoctorApp:
 
         recent = self.session.messages[-4:]
         question = next((m.content for m in reversed(recent) if m.role == "user"), "")
-        anchorpoint = any("anchorpoint" in m.content.casefold().replace(" ", "") for m in recent)
-        self.file_dialog = FileDialog(self.root, self.agent, ended, last_question=question, anchorpoint=anchorpoint)
+        is_anchorpoint = any("anchorpoint" in m.content.casefold().replace(" ", "") for m in recent)
+        self.file_dialog = FileDialog(self.root, self.agent, ended, last_question=question,
+                                      anchorpoint=is_anchorpoint, log_mode=log_mode)
         self._refresh_controls()
 
     def open_window_help(self):
@@ -534,6 +555,7 @@ class DoctorApp:
         else:
             hint = "Enter to save  ·  Shift+Enter for a new line"
         self.hint.configure(text=hint)
+        self._draft_action()
 
     def _primary_action(self):
         if self.busy:
@@ -593,6 +615,7 @@ class DoctorApp:
         self._schedule_recheck()
 
     def _connected(self, agent, result):
+        self.log_topic_until = 0
         self.checking = False
         if agent is not self.agent:
             if not self._save_draft():
@@ -679,6 +702,22 @@ class DoctorApp:
             self._save_draft()
             self.status.set("Use up to 8,000 characters per message. Your draft is saved.")
             return
+        # Only a fresh local submission can bypass the one-time consent dialog.
+        # Keep the command and the excerpt out of saved chat and pending retries.
+        if online and anchorpoint.requested(content, in_context=monotonic() < self.log_topic_until):
+            if not self._can_share(files=True):
+                self.status.set("File review is unavailable. Nothing was read or sent.")
+                return
+            self.composer.delete("1.0", "end")
+            self.composer.edit_modified(False)
+            if not self._save_draft():
+                self.composer.insert("1.0", raw)
+                return
+            self.composer.edit_reset()
+            self.log_topic_until = 0
+            self.status.set("One Anchorpoint log review outside chat history.")
+            self.open_file_help(log_mode="direct")
+            return
         if not self._save_draft():
             return
         session = self.session
@@ -709,6 +748,8 @@ class DoctorApp:
 
     def _start_reply(self, *, check_only=False):
         self.busy = True
+        self.fresh_reply = not check_only
+        self.log_topic_until = 0
         self.cancel = threading.Event()
         self.reply_message = None
         self.new_button.configure(state="disabled")
@@ -816,6 +857,14 @@ class DoctorApp:
             self._render_sessions()
             self._refresh_controls()
             self.composer.focus_set()
+            if (online and kind == "done" and self.fresh_reply and not self.cancel.is_set()
+                    and self.reply_message and self._can_share(files=True)):
+                last = self.session.messages[-2]
+                if last.role == "user" and anchorpoint.establishes_topic(last.content):
+                    # One recent local turn can disambiguate "get the logs".
+                    self.log_topic_until = monotonic() + 300
+                if anchorpoint.proposed(self.reply_message.content):
+                    self.open_file_help(log_mode="ask")
         self.poll_timer = self.root.after(60, self._poll)
 
     def stop_reply(self):

@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, ttk
 
+from . import anchorpoint as ap
 from . import file_access as files
 from .app import ACCENT, ACCENT_DARK, BG, BORDER, FG, FONT, GREEN, MUTED, PANEL, SURFACE, button, label
 from .file_help import MAX_GOAL, Review
@@ -35,7 +36,8 @@ def _work(events, cancel, operation, argument):
 
 
 class FileDialog:
-    def __init__(self, parent, agent, ended, *, last_question="", anchorpoint=False):
+    def __init__(self, parent, agent, ended, *, last_question="", anchorpoint=False, log_mode=None):
+        self.log_mode = log_mode
         self.agent, self.ended = agent, ended
         self.anchorpoint, self.last_question = anchorpoint, last_question
         self.closed = False
@@ -52,7 +54,7 @@ class FileDialog:
         self.fonts = {}
         self.ratio = None
         width = min(round(820 * scale), dlg.winfo_screenwidth() - 48)
-        height = min(round(660 * scale), dlg.winfo_screenheight() - 86)
+        height = min(round((530 if log_mode == "ask" else 660) * scale), dlg.winfo_screenheight() - 86)
         dlg.geometry(f"{width}x{height}")
         dlg.minsize(660, 530)
         dlg.columnconfigure(0, weight=1)
@@ -68,12 +70,22 @@ class FileDialog:
         self.body.grid(row=1, column=0, sticky="nsew", padx=22)
         self.footer = tk.Frame(dlg, bg=BG)
         self.footer.grid(row=2, column=0, sticky="ew", padx=22, pady=(12, 18))
-        self._home()
+        if log_mode == "ask":
+            self._ask_anchorpoint()
+        elif log_mode == "direct":
+            self._read_anchorpoint()
+        else:
+            self._home()
         dlg.bind("<Configure>", self._resize, add="+")
         self._fit(width, height)
         dlg.deiconify()
         dlg.grab_set()
-        self.folder_button.focus_set()
+        if log_mode == "ask":
+            self.decline_button.focus_set()
+        elif log_mode == "direct":
+            self.stop_button.focus_set()
+        else:
+            self.folder_button.focus_set()
 
     def _resize(self, event):
         if event.widget == self.dialog and not self.closed:
@@ -136,26 +148,71 @@ class FileDialog:
         control.pack(side="right", before=self.notice, padx=(8, 0))
         return control
 
+    def _ask_anchorpoint(self):
+        body = self._page("Permission required")
+        self._wrap(body, "Let Doctor review your Anchorpoint log?", size=15, bold=True).pack(
+            fill="x", padx=24, pady=(25, 10))
+        self._wrap(body, "Doctor suggested checking the current log for errors. Nothing has been opened.",
+                   color=MUTED).pack(fill="x", padx=24)
+        card = tk.Frame(body, bg=SURFACE)
+        card.pack(fill="x", padx=24, pady=20)
+        label(card, "ONE FILE  ·  READ ONLY", color=ACCENT, size=9, bold=True).pack(
+            anchor="w", padx=14, pady=(12, 5))
+        self.log_path = self._wrap(card, ap.LOG_PATH, bold=True)
+        self.log_path.pack(fill="x", padx=14, pady=(0, 12))
+        self.disclosure = self._wrap(
+            body, "Allow once sends up to 60 recent lines (6,000 characters) through the team portal "
+            "to OpenAI for Doctor’s review. Common secrets are filtered locally. Some personal or "
+            "project details may remain.", color=FG)
+        self.disclosure.pack(fill="x", padx=24)
+        self._wrap(body, "No folder scan. The excerpt and advice stay out of chat history.",
+                   color=MUTED).pack(fill="x", padx=24, pady=12)
+        self.notice.configure(text="Permission ends with this review.")
+        self.allow_button = self._action("Allow once", self._read_anchorpoint, primary=True)
+        self.decline_button = self._action("Not now", self.stop)
+        # Prevent a second click or keypress from the preceding action approving.
+        self.allow_button.configure(state="disabled")
+
+        def enable():
+            self.unlock = None
+            self.allow_button.configure(state="normal")
+
+        self.unlock = self.dialog.after(500, enable)
+
+    def _read_anchorpoint(self):
+        if self.closed or self.cancel or self.unlock or self.log_mode not in ("direct", "ask"):
+            return
+        self.log_mode = "reading"
+        self.anchorpoint = True
+        self._run(lambda _: ap.current_log(), None, self._submit_anchorpoint)
+
+    def _submit_anchorpoint(self, item):
+        self.review = Review(item)
+        payload = self.review.approve(ap.QUESTION, item.text)
+        self.log_mode = "sending"
+        self._run(self.agent.file_help, payload, self._answer, sending=True)
+
     def _home(self):
+        self.log_mode = None
         self.folders.clear()
         body = self._page("Only on this PC")
-        self.heading = self._wrap(body, "Where is Anchorpoint installed?" if self.anchorpoint
+        self.heading = self._wrap(body, "Review Anchorpoint logs" if self.anchorpoint
                                   else "Which files can Doctor help with?", size=14, bold=True)
         self.heading.pack(fill="x", padx=22, pady=(20, 6))
-        self._wrap(body, "Choose an installation or log folder to see its names, one level at a time. "
-                   "If you already know the logs, select up to three text files for a local preview.",
+        self._wrap(body, "Preview the current Anchorpoint log, browse a folder or select up to three text files.",
                    color=MUTED).pack(fill="x", padx=22)
         choices = tk.Frame(body, bg=PANEL)
         choices.pack(fill="x", padx=22, pady=18)
-        self.folder_button = button(choices, "Choose folder…", self.choose_folder, primary=True)
+        self.ap_button = button(choices, "Preview Anchorpoint log", self._preview_anchorpoint, primary=True)
+        self.ap_button.pack(side="left", padx=(0, 10))
+        self.folder_button = button(choices, "Choose folder…", self.choose_folder)
         self.folder_button.pack(side="left")
         self.files_button = button(choices, "Choose files…", self.choose_files)
         self.files_button.pack(side="left", padx=10)
         tk.Frame(body, bg=BORDER, height=1).pack(fill="x", padx=22)
         label(body, "ANCHORPOINT LOCATIONS", color=ACCENT, size=9, bold=True).pack(
             anchor="w", padx=22, pady=(16, 5))
-        self._wrap(body, "Not sure where to start? Open one of these locations and look for a Logs folder "
-                   "or a recent .log file.", color=MUTED).pack(fill="x", padx=22)
+        self._wrap(body, "For a different file, browse one folder at a time.", color=MUTED).pack(fill="x", padx=22)
         self.locations = []
         for title, variable, suffix in (
             ("Installation", "LOCALAPPDATA", "Anchorpoint"),
@@ -170,6 +227,11 @@ class FileDialog:
             label(line, title, bold=True).pack(anchor="w", padx=12, pady=(5, 0))
             self._wrap(line, f"%{variable}%\\{suffix}", color=MUTED, size=9).pack(fill="x", padx=12, pady=(0, 5))
         self.notice.configure(text="Nothing leaves this PC until you review the text and choose Send to Doctor.")
+
+    def _preview_anchorpoint(self):
+        self.log_mode = "preview"
+        self.anchorpoint = True
+        self._run(lambda _: ap.current_log(), None, self._preview)
 
     def _known(self, variable, suffix):
         self.anchorpoint = True
@@ -219,15 +281,21 @@ class FileDialog:
             return
         if sending:
             self.state.configure(text="Asking Doctor…")
-            self.send_button.configure(state="disabled")
-            self.back.configure(state="disabled")
-            self.goal.configure(state="disabled")
-            self.use_last.configure(state="disabled")
-            self.text.configure(state="disabled")
+            if self.log_mode == "sending":
+                self.progress.configure(text="Doctor is reviewing the filtered Anchorpoint log excerpt…")
+            else:
+                self.send_button.configure(state="disabled")
+                self.back.configure(state="disabled")
+                self.goal.configure(state="disabled")
+                self.use_last.configure(state="disabled")
+                self.text.configure(state="disabled")
             self.notice.configure(text="You can close this review. A sent request can’t be recalled.")
         else:
             body = self._page("Only on this PC")
-            label(body, "Opening your selection…", color=MUTED).pack(expand=True)
+            message = ("Filtering the current Anchorpoint log…" if self.log_mode in ("reading", "preview")
+                       else "Opening your selection…")
+            self.progress = self._wrap(body, message, color=MUTED)
+            self.progress.pack(expand=True, padx=22)
             self.notice.configure(text="No text has been sent.")
         events = queue.SimpleQueue()
         self.cancel = cancel = threading.Event()
@@ -254,8 +322,11 @@ class FileDialog:
                     raise files.FileProblem(value)
                 done(value)
             except files.FileProblem as exc:
+                message = str(exc)
+                if self.log_mode in ("reading", "preview"):
+                    message = "Couldn’t use the standard ap.log. Nothing was sent. Choose a file above."
                 self._back()
-                self.notice.configure(text=str(exc), fg="#ffc382")
+                self.notice.configure(text=message, fg="#ffc382")
 
         self.poll = self.dialog.after(40, poll)
 
@@ -394,6 +465,7 @@ class FileDialog:
         self.text.pack(side="left", fill="both", expand=True)
 
     def _preview(self, item):
+        self.log_mode = None
         body = self._page("Private preview")
         self.review = Review(item)
         title = (f"Folder names only  ·  {item.count} items" if item.kind == "listing" else
@@ -464,7 +536,8 @@ class FileDialog:
     def _answer(self, result):
         advice = self.review.receive(result)
         body = self._page("Review complete")
-        self._wrap(body, "Doctor’s advice", size=14, bold=True).pack(fill="x", padx=16, pady=(18, 8))
+        title = "Anchorpoint  ·  Doctor’s advice" if self.log_mode == "sending" else "Doctor’s advice"
+        self._wrap(body, title, size=14, bold=True).pack(fill="x", padx=16, pady=(18, 8))
         self._editor(body)
         self.text.configure(font=(FONT, 11), spacing1=6, spacing3=4)
         self.text.insert("1.0", advice)

@@ -24,9 +24,17 @@ There is no continuous feed, keyboard input, clipboard access, remote command ex
 
 ## Review files and logs
 
-**Files & logs** is available in version 0.4.0 when the paired app is online and Doctor supports text reviews. A chat message can ask for a location. It cannot open that location or approve access. Choose it locally so you can keep your Windows path out of chat.
+Version 0.5.0 can review Anchorpoint’s current Windows log directly when the paired client is online and Doctor supports file review.
 
-1. For Anchorpoint, choose **Files & logs**. Pick **Installation** or **App data** to open one location. You can also use **Choose folder** for a custom installation or **Choose files** for a log you already know.
+- **You ask.** Type “Get my Anchorpoint logs” or “Check my Anchorpoint logs”. The button changes to **Review log**. Pressing Enter or selecting it authorizes one review immediately. A short “get the logs” can also work within five minutes of describing a clear Anchorpoint problem in the same desktop conversation.
+- **Doctor suggests it.** Choose **Allow once** or **Not now**. Until you allow it, the app does not open the log. Closing the prompt or pressing **Esc** declines.
+- **You want to inspect it first.** Choose **Files & logs → Preview Anchorpoint log**. Edit the excerpt or discard it before anything is sent.
+
+The quick review opens only `%APPDATA%\Anchorpoint Software\Anchorpoint\logs\ap.log`. It skips rotated logs and never searches your PC. It checks at most the last 64 KiB locally and sends up to 60 recent lines and 6,000 characters in one excerpt to OpenAI through the team portal. Common secrets and paths are filtered locally, but private details may remain. The excerpt and Doctor's answer stay outside chat history. Closing the review cannot recall text already sent. Each further review requires a new request or permission.
+
+### Missing logs and other files
+
+1. If the standard log is missing or unreadable, the app offers **Choose files** and **Choose folder**. Nothing is sent automatically in that case. You can also open **Installation** or **App data** for Anchorpoint.
 2. Inspect one folder at a time. Open a folder such as **Logs** if present. **Preview latest log** reads the newest log in the displayed list. Alternatively, select up to three logs or text files with Ctrl and choose **Preview files**. If you want advice on which file to choose, **Preview names** shows just the selected names. With no selection, **Preview all names** shows the names in the current list.
 3. Check the complete preview and remove private details. Some common secrets, URLs, emails and user paths are masked automatically. These checks can miss sensitive text. Edit the question or choose **Use last question**. Choose **Discard** or press **Esc** to leave without sending.
 4. **Send to Doctor** sends the displayed text and question once through the team portal for processing by OpenAI. The reply appears here only. The review stays out of chat history. Closing cannot recall a sent request. Provider [data controls](https://developers.openai.com/api/docs/guides/your-data) apply.
