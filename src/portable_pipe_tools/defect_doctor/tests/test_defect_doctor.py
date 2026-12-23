@@ -106,6 +106,40 @@ def app(tmp_path):
     assert not errors, f"Tk callback errors: {errors}"
 
 
+@pytest.mark.parametrize("width,height", [(940, 660), (1160, 800), (1280, 720)])
+def test_composer_and_button_stay_visible_in_saved_conversations(app, width, height):
+    root = app.root
+    # Tk does not settle geometry for a withdrawn toplevel.
+    root.attributes("-alpha", 0)
+    root.geometry(f"{width}x{height}+0+0")
+    root.deiconify()
+
+    def assert_input_visible():
+        root.update()
+        for widget in (app.composer, app.action_button, app.connection_button):
+            assert widget.winfo_viewable()
+            assert widget.winfo_height() >= widget.winfo_reqheight()
+            assert widget.winfo_rooty() + widget.winfo_height() <= root.winfo_rooty() + root.winfo_height()
+            assert widget.winfo_rootx() + widget.winfo_width() <= root.winfo_rootx() + root.winfo_width()
+        assert app.content.winfo_height() > 50
+        assert app.content.winfo_rooty() + app.content.winfo_height() <= app.composer.winfo_rooty()
+
+    assert_input_visible()
+    app.composer.insert("1.0", "Saved conversation about intermittent connection problems " * 24)
+    app.submit()
+    saved = app.session
+    assert_input_visible()
+    assert app.transcript.winfo_viewable()
+    app.new_session()
+    assert_input_visible()
+    app.select_session(saved)
+    assert_input_visible()
+    app.composer.insert("1.0", "follow up")
+    app.action_button.invoke()
+    assert_input_visible()
+    assert len(saved.messages) == 2
+
+
 def test_local_send_switch_draft_search_and_restart(app):
     app.composer.insert("1.0", "Krita keeps crashing")
     app.submit()
