@@ -223,7 +223,6 @@ class DoctorApp:
         details.bind("<Configure>", lambda event: self.status_label.configure(wraplength=max(150, event.width - 4)))
 
         self.content = tk.Frame(main, bg=BG)
-        self.content.pack(fill="both", expand=True, padx=32, pady=(18, 0))
         self.welcome = tk.Frame(self.content, bg=BG)
         self._build_welcome()
         self.transcript_frame = tk.Frame(self.content, bg=BG)
@@ -242,7 +241,10 @@ class DoctorApp:
         self.transcript.bind("<Control-c>", self._copy_transcript)
 
         bottom = tk.Frame(main, bg=BG)
-        bottom.pack(fill="x", padx=32, pady=(10, 16))
+        # Reserve space for typing before the scrollable transcript requests
+        # its natural height. Only the transcript should shrink in a short window.
+        bottom.pack(side="bottom", fill="x", padx=32, pady=(10, 16))
+        self.content.pack(fill="both", expand=True, padx=32, pady=(18, 0))
         self.composer_border = tk.Frame(bottom, bg=SURFACE, highlightthickness=1, highlightbackground=BORDER)
         self.composer_border.pack(fill="x")
         self.composer = tk.Text(self.composer_border, height=3, wrap="word", bg=SURFACE, fg=FG,
@@ -261,7 +263,8 @@ class DoctorApp:
         self.action_button = button(composer_actions, "Save locally", self._primary_action, primary=True, pady=5)
         self.stop_button = button(composer_actions, "Stop waiting  ■", self.stop_reply, primary=True, pady=5)
         self.hint = label(composer_actions, color=MUTED, size=9, anchor="w", justify="left", wraplength=370)
-        self.hint.pack(side="left")
+        self.hint.pack(side="left", fill="x", expand=True)
+        self.hint.bind("<Configure>", lambda event: self.hint.configure(wraplength=max(100, event.width - 4)))
 
     def _build_welcome(self):
         center = tk.Frame(self.welcome, bg=BG)
@@ -449,7 +452,7 @@ class DoctorApp:
                 action = "Send" if ready else "Save locally"
             self.action_button.configure(text=action, state="disabled" if pending and matches and not ready
                                          else "normal")
-            self.action_button.pack(side="right")
+            self.action_button.pack(side="right", before=self.hint, padx=(8, 0))
         if self.checking:
             title, color = "Checking connection…", MUTED
         elif self.sign_in_needed:
@@ -654,7 +657,7 @@ class DoctorApp:
         self.new_button.configure(state="disabled")
         self._refresh_controls()
         self.stop_button.configure(text="Stop waiting  ■")
-        self.stop_button.pack(side="right")
+        self.stop_button.pack(side="right", before=self.hint, padx=(8, 0))
         self.status.set("Checking the portal for your reply…" if check_only else f"{self.agent.name} is replying…")
         messages = tuple(Message(item.role, item.content, item.created_at, item.id) for item in self.session.messages)
         cancel, events, agent = self.cancel, self.events, self.agent
