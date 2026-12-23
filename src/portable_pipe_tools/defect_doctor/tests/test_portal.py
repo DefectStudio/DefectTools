@@ -113,3 +113,22 @@ def test_desktop_key_is_encrypted_for_current_windows_user(tmp_path):
     save_connection(tmp_path, "https://team.defect.studio", TOKEN)
     assert TOKEN.encode() not in (tmp_path / "portal-connection.bin").read_bytes()
     assert load_connection(tmp_path) == ("https://team.defect.studio", TOKEN)
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_doctor_chat_describes_only_available_file_review(tmp_path, enabled):
+    class Capability(FakeOpener):
+        def open(self, request, timeout):
+            if request.full_url.endswith("/status/"):
+                assert request.get_header("X-doctor-file-review") == "1"
+                return Response(json.dumps({"connected": True, "file_help": enabled}).encode())
+            return super().open(request, timeout)
+
+    agent = PortalAgent("https://team.defect.studio", TOKEN, tmp_path)
+    agent.opener = Capability()
+    agent.status()
+    first = Message("user", "Anchorpoint cannot sync", id=str(uuid4()))
+    list(agent.reply((first,), Event()))
+    request = next(item for item in agent.opener.requests if item.full_url.endswith("/messages/"))
+    assert (request.get_header("X-doctor-file-review") == "1") is enabled
+    assert set(json.loads(request.data)) == {"message", "request_id"}

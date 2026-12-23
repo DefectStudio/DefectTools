@@ -20,7 +20,21 @@ Computer access starts off. On Windows, **Share window** becomes available when 
 4. Advice is the default. To request an action, select **Ask for one click or scroll** before sending. Inspect the yellow marker and explanation. Choose **Decline** if uncertain. Each approval allows only the indicated click or one scroll notch. An additional local capture checks for changes before input. It never gets uploaded.
 5. Check what happened in the other app. Select **Preview** for another step. Press **Esc** or **Stop** to discard a pending suggestion. A preview expires after two minutes. Stopping cannot recall a sent image or undo input already delivered.
 
-There is no continuous feed, keyboard input, clipboard access, remote command execution or disk search in window help. Only visible content in the selected window can be reviewed. Apps with protected content or custom controls can block capture or ignore input. A changed window requires another preview. If a window is animated, use advice and take the step yourself. If a user needs help with Anchorpoint, ask them to show its relevant window. Direct log collection is outside this release.
+There is no continuous feed, keyboard input, clipboard access, remote command execution or disk search in window help. Only visible content in the selected window can be reviewed. Apps with protected content or custom controls can block capture or ignore input. A changed window requires another preview. If a window is animated, use advice and take the step yourself.
+
+## Review files and logs
+
+**Files & logs** is available in version 0.4.0 when the paired app is online and Doctor supports text reviews. A chat message can ask for a location. It cannot open that location or approve access. Choose it locally so you can keep your Windows path out of chat.
+
+1. For Anchorpoint, choose **Files & logs**. Pick **Installation** or **App data** to open one location. You can also use **Choose folder** for a custom installation or **Choose files** for a log you already know.
+2. Inspect one folder at a time. Open a folder such as **Logs** if present. **Preview latest log** reads the newest log in the displayed list. Alternatively, select up to three logs or text files with Ctrl and choose **Preview files**. If you want advice on which file to choose, **Preview names** shows just the selected names. With no selection, **Preview all names** shows the names in the current list.
+3. Check the complete preview and remove private details. Some common secrets, URLs, emails and user paths are masked automatically. These checks can miss sensitive text. Edit the question or choose **Use last question**. Choose **Discard** or press **Esc** to leave without sending.
+4. **Send to Doctor** sends the displayed text and question once through the team portal for processing by OpenAI. The reply appears here only. The review stays out of chat history. Closing cannot recall a sent request. Provider [data controls](https://developers.openai.com/api/docs/guides/your-data) apply.
+5. A new review needs a new selection and approval. Doctor can't write files, run commands, follow a path in chat, or keep watching the folder.
+
+The shortcuts use Anchorpoint’s [Windows install location](https://docs.anchorpoint.app/git/troubleshooting/general/) under `%LOCALAPPDATA%\Anchorpoint` and its [user data location](https://docs.anchorpoint.app/api/intro/) under `%APPDATA%\Anchorpoint Software\Anchorpoint`. Log availability varies by installation. If neither folder contains the log, choose the file directly or continue in chat.
+
+Each folder view examines at most 200 immediate entries. Hidden, system, sensitive and linked items may be omitted. Local fixed drives only. No drive roots, network shares, junctions, cloud placeholders, hard-linked files, archives or executables are read as text. Choose a UTF-8 or UTF-16 log or a supported plain text file. The client reads a signature and at most the last 64 KiB per file. The combined editable preview is limited to 12,000 characters. A truncated preview is marked. File names are local labels for excerpts. They can still appear in text you choose to share.
 
 ## Local history and recovery
 

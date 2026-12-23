@@ -64,20 +64,26 @@ class PortalAgent:
         self.profile = hashlib.sha256(token.encode()).hexdigest()[:16]
         self.map_path = Path(data_dir) / f"portal-chats-{self.profile}.json"
         self.opener = build_opener(_NoRedirect)
+        self.file_review_available = False
 
     def _request(self, method: str, path: str, payload: dict | None = None) -> dict:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
         sending = method == "POST" and path.endswith("/messages/")
         unresolved = "unknown" if sending else "unsent"
+        file_capability = self.portal_url == DEFAULT_PORTAL_URL and (
+            path == "status/" or (sending and self.file_review_available)
+        )
         request = Request(
             self.portal_url + "/doctor/api/" + path,
             data=body, method=method,
             headers={"Authorization": f"Bearer {self.token}", "Accept": "application/json",
                      "User-Agent": f"DefectDoctor/{__version__}",
+                     **({"X-Doctor-File-Review": "1"} if file_capability else {}),
                      **({"Content-Type": "application/json"} if body is not None else {})},
         )
         try:
-            with self.opener.open(request, timeout=28 if path == "window-help/" else 12) as response:
+            timeout = 28 if path in ("window-help/", "file-help/") else 12
+            with self.opener.open(request, timeout=timeout) as response:
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
         except HTTPError as exc:
             with exc:
@@ -115,15 +121,22 @@ class PortalAgent:
         return result
 
     def status(self) -> dict:
+        self.file_review_available = False
         value = self._request("GET", "status/")
         if type(value.get("connected")) is not bool:
             raise PortalError("The portal did not confirm Doctor’s status.", kind="offline")
+        self.file_review_available = value["connected"] and value.get("file_help") is True
         return value
 
     def window_help(self, payload: dict) -> dict:
         if not self.connected or self.portal_url != DEFAULT_PORTAL_URL:
             raise PortalError("Connect to Doctor through the team portal first.")
         return self._request("POST", "window-help/", payload)
+
+    def file_help(self, payload: dict) -> dict:
+        if not self.connected or self.portal_url != DEFAULT_PORTAL_URL:
+            raise PortalError("Connect to Doctor through the team portal first.")
+        return self._request("POST", "file-help/", payload)
 
     def _chat_map(self) -> dict[str, str]:
         try:

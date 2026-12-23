@@ -109,6 +109,8 @@ class DoctorApp:
         self.closed = False
         self.window_help = None
         self.window_available = False
+        self.file_dialog = None
+        self.files_available = False
         self.context_menu: tk.Menu | None = None
         self.search = tk.StringVar()
         self.status = tk.StringVar(value="Connect to Doctor to send messages. Local notes stay on this computer.")
@@ -213,7 +215,9 @@ class DoctorApp:
         access.pack(side="right", padx=(6, 14))
         label(access, "COMPUTER ACCESS", color=MUTED, size=8, bold=True).pack(pady=(0, 4))
         self.access_button = button(access, "Share window", self.open_window_help, state="disabled", pady=4)
-        self.access_button.pack()
+        self.access_button.pack(side="left")
+        self.file_button = button(access, "Files & logs", self.open_file_help, state="disabled", pady=4)
+        self.file_button.pack(side="left", padx=(6, 0))
         self.retry_button = button(connection, "Retry", self._check_connection)
         details = tk.Frame(connection, bg=PANEL)
         details.pack(side="left", fill="x", expand=True, padx=16, pady=12)
@@ -391,14 +395,14 @@ class DoctorApp:
         return True
 
     def select_session(self, session: Session):
-        if self.busy or session.id == self.session.id or not self._save_draft():
+        if self.busy or self.file_dialog or session.id == self.session.id or not self._save_draft():
             return
         self.session = session
         self.status.set("Conversation restored from this computer.")
         self._show_session()
 
     def new_session(self):
-        if self.busy or not self._save_draft():
+        if self.busy or self.file_dialog or not self._save_draft():
             return
         if not self.session.messages and not self.session.draft and self._session_matches():
             self.search.set("")
@@ -429,11 +433,28 @@ class DoctorApp:
                 return False
         return not self.session.draft
 
-    def _can_share(self):
+    def _can_share(self, *, files=False):
         return (sys.platform == "win32" and isinstance(self.agent, PortalAgent)
                 and self.agent.portal_url == DEFAULT_PORTAL_URL and self.agent.connected
-                and self.window_available and self._session_matches() and not self.session.pending_id
+                and (self.files_available if files else self.window_available)
+                and self.file_dialog is None and self.window_help is None
+                and self._session_matches() and not self.session.pending_id
                 and not (self.busy or self.checking or self.closed or self.sign_in_needed))
+
+    def open_file_help(self):
+        if not self._can_share(files=True):
+            return
+        from .file_dialog import FileDialog
+
+        def ended():
+            self.file_dialog = None
+            self._refresh_controls()
+
+        recent = self.session.messages[-4:]
+        question = next((m.content for m in reversed(recent) if m.role == "user"), "")
+        anchorpoint = any("anchorpoint" in m.content.casefold().replace(" ", "") for m in recent)
+        self.file_dialog = FileDialog(self.root, self.agent, ended, last_question=question, anchorpoint=anchorpoint)
+        self._refresh_controls()
 
     def open_window_help(self):
         if self.window_help is not None:
@@ -466,10 +487,11 @@ class DoctorApp:
         sharing = self.window_help is not None
         self.access_button.configure(text="Stop" if sharing else "Share window",
                                      state="normal" if sharing or self._can_share() else "disabled")
+        self.file_button.configure(state="normal" if self._can_share(files=True) else "disabled")
         self.connection_button.configure(
             text="Checking…" if self.checking else "Sign in again" if self.sign_in_needed else
                  "Disconnect portal" if online else "Connect to portal",
-            state="disabled" if active else "normal")
+            state="disabled" if active or self.file_dialog else "normal")
         self.retry_button.pack_forget()
         if online and not active and not ready and not self.sign_in_needed:
             self.retry_button.pack(side="right", padx=(10, 0))
@@ -591,6 +613,7 @@ class DoctorApp:
         self.sign_in_needed = False
         agent.connected = result.get("connected") is True
         self.window_available = result.get("window_help") is True
+        self.files_available = result.get("file_help") is True
         self._refresh_controls()
         if not agent.connected:
             self.status.set("Signed in. Doctor is unavailable. Drafts stay here until you send them.")
@@ -600,11 +623,11 @@ class DoctorApp:
         elif self.session.pending_id:
             self._start_reply(check_only=True)
         else:
-            self.status.set("Connected through the team portal. No window is being shared.")
+            self.status.set("Connected through the team portal. Nothing is being shared.")
             self.composer.focus_set()
 
     def connection_action(self):
-        if self.busy or self.checking:
+        if self.busy or self.checking or self.file_dialog:
             return
         if isinstance(self.agent, PortalAgent) and not self.sign_in_needed:
             if not messagebox.askyesno("Disconnect Doctor", "Remove the saved key from this app? History stays on this PC. "
@@ -641,7 +664,7 @@ class DoctorApp:
         self._check_connection(agent)
 
     def submit(self):
-        if self.busy or self.session.pending_id or not self._session_matches():
+        if self.busy or self.file_dialog or self.session.pending_id or not self._session_matches():
             return
         raw = self.composer.get("1.0", "end-1c")
         content = raw.strip()
@@ -858,6 +881,8 @@ class DoctorApp:
             messagebox.showerror("Could not open history folder", str(exc), parent=self.root)
 
     def close(self):
+        if self.file_dialog is not None:
+            self.file_dialog.stop()
         if self.window_help is not None:
             self.window_help.stop()
         if not self._save_draft():
