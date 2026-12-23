@@ -13,6 +13,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from . import __version__
 from .storage import Message, Store
 
 
@@ -72,6 +73,7 @@ class PortalAgent:
             self.portal_url + "/doctor/api/" + path,
             data=body, method=method,
             headers={"Authorization": f"Bearer {self.token}", "Accept": "application/json",
+                     "User-Agent": f"DefectDoctor/{__version__}",
                      **({"Content-Type": "application/json"} if body is not None else {})},
         )
         try:
@@ -79,14 +81,19 @@ class PortalAgent:
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
         except HTTPError as exc:
             with exc:
-                if exc.code in (401, 403):
-                    raise PortalError("Sign in again with a new desktop key.", kind="auth") from None
                 try:
                     details = json.loads(exc.read(4096))
                 except (ValueError, OSError, HTTPException):
                     details = {}
                 if not isinstance(details, dict):
                     details = {}
+                if exc.code in (401, 403):
+                    # The edge proxy can reject a request before the portal sees the key.
+                    # Only the portal's desktop auth response invalidates saved credentials.
+                    if details.get("code") == "desktop_auth_required":
+                        raise PortalError("Sign in again with a new desktop key.", kind="auth") from None
+                    raise PortalError(f"Portal access was blocked (HTTP {exc.code}). Check your network and retry.",
+                                      kind="offline", delivery="unsent") from None
                 error = details.get("error")
                 kind = "offline" if exc.code >= 500 else "request"
                 rejected = exc.code in (400, 404, 405, 413, 422, 429) or details.get("code") in (

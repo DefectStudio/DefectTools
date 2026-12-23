@@ -9,6 +9,7 @@ from uuid import uuid4
 
 import pytest
 
+from portable_pipe_tools.defect_doctor import __version__
 from portable_pipe_tools.defect_doctor.app import DoctorApp
 from portable_pipe_tools.defect_doctor.portal import PortalAgent, PortalError
 from portable_pipe_tools.defect_doctor.storage import Store
@@ -27,10 +28,16 @@ class Portal:
     def open(self, request, timeout):
         assert threading.current_thread() is not threading.main_thread()
         self.opened += 1
+        assert request.get_header("User-agent") == f"DefectDoctor/{__version__}"
         if self.unreachable:
             raise URLError("offline")
         if self.status == "revoked":
-            raise HTTPError(request.full_url, 401, "revoked", {}, io.BytesIO(b"{}"))
+            raise HTTPError(request.full_url, 401, "revoked", {},
+                            io.BytesIO(b'{"code":"desktop_auth_required"}'))
+        if self.status == "blocked":
+            raise HTTPError(request.full_url, 403, "blocked", {}, io.BytesIO(b'{"type":"edge-denied"}'))
+        if self.status == "proxy":
+            raise HTTPError(request.full_url, 401, "proxy", {}, io.BytesIO(b"<html>Sign in</html>"))
         if request.full_url.endswith("status/"):
             return io.BytesIO(json.dumps({"connected": self.status}).encode())
         if request.full_url.endswith("messages/"):
@@ -88,7 +95,7 @@ def send(app, content):
     pump(app)
 
 
-@pytest.mark.parametrize("state", [False, "revoked", None])
+@pytest.mark.parametrize("state", [False, "revoked", "blocked", "proxy", None])
 def test_startup_checks_and_disables_send_when_unavailable(desk, state):
     server, start = desk
     server.status = state
@@ -111,6 +118,28 @@ def test_startup_checks_and_disables_send_when_unavailable(desk, state):
         app.retry_button.invoke()
         pump(app)
         assert app.action_button.cget("text") == "Send" and not server.posts
+
+
+def test_blocked_request_keeps_key_and_draft(desk, monkeypatch):
+    deleted = []
+    monkeypatch.setattr("portable_pipe_tools.defect_doctor.app.delete_connection", deleted.append)
+    server, start = desk
+    app = start()
+    pump(app)
+    send(app, "first")
+    server.status = "blocked"
+    send(app, "second")
+    assert not deleted and not app.sign_in_needed and not app.agent.connected
+    assert app.session.draft == "second" and not app.session.pending_id
+    assert len(server.posts) == 1
+    server.status = True
+    app.retry_button.invoke()
+    pump(app)
+    assert app.agent.connected and len(server.posts) == 1
+    app.submit()
+    pump(app)
+    assert len(server.posts) == 2
+    assert app.session.messages[-1].content == "Reply to second"
 
 
 @pytest.mark.parametrize("with_history", [False, True])
