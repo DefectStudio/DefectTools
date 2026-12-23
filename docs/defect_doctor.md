@@ -1,84 +1,54 @@
-# Defect Doctor
+# Defect Doctor for Windows
 
-Defect Doctor is a Python desktop chat client for the Defect support agent.
-This initial build handles the local desktop experience. Hermes is not connected
-yet: messages are saved locally, no network requests are made, and no computer
-access is granted. Messages saved before connection are not automatically sent.
+## Install and connect
 
-## Run
+1. Open [Doctor for Windows](https://team.defect.studio/doctor/desktop/) and sign in with your Defect Google account. This is the link to share in Discord.
+2. Download the x64 Windows installer. The pilot build is unsigned. Use the official team site and follow the studio’s software policy.
+3. Install it and open **Defect Doctor** from the Start menu. It includes Python and Tk and installs for your Windows user.
+4. Select **Connect to portal**. Name this computer on the setup page, select **Create desktop key**, and paste the one-time key into the Windows dialog. Keep it out of chat, Discord, and screenshots.
+5. Wait for **Doctor online**, type your question, and press Enter or select **Send**. Shift+Enter adds a line.
 
-From the repository root, with Python 3.11 or newer and Tkinter:
+The app is for text support. It cannot view the screen or control the computer. The portal keeps the Hermes service key on the server. A personal desktop key works for up to 90 days and can be revoked under **Desktop keys** in the portal. You can have five current keys. Disconnect removes the local copy. Uninstalling the application leaves your conversations in your Windows profile.
 
-```powershell
-.\tools\defect_doctor.bat
-```
+## Local history and recovery
 
-You can also double-click `tools/defect_doctor.bat` in File Explorer. The batch
-launcher locates the source relative to itself and checks for a compatible Python
-with Tkinter. It forwards any command-line arguments, such as `--data-dir`.
-To launch directly with Python, run
-`python src/portable_pipe_tools/defect_doctor/launch_defect_doctor.py`.
+- **Local only** saves messages on this computer. Connecting starts a separate conversation if the current session has local messages or a draft. Earlier notes are never uploaded automatically.
+- **Doctor unavailable** keeps the draft here. Use **Retry** or wait 30 seconds for another connection check. Sending requires an explicit action once Doctor is ready.
+- **Sign-in required** means the saved key is no longer accepted. Choose **Sign in again** and create a new key.
+- A rejected send returns to the composer. If delivery is uncertain, **Check reply** looks up that exact turn. It never repeats a POST. A restart also checks a pending turn in the selected chat. A retry of the same draft reuses its request ID. A changed draft gets a new ID.
+- **Stop waiting** stops the desktop wait. Doctor may still finish in the portal. If someone has continued the same conversation in a browser, check the website before starting a new session. The app does not import arbitrary website chats.
+- Ctrl+N creates a new session. Ctrl+F searches titles and messages. Right-click a session to rename or export it. Use **Open history folder** to inspect the files.
 
-There are no additional pip dependencies. The normal python.org Windows
-installation includes Tkinter. On Windows, double-click
-`src/portable_pipe_tools/defect_doctor/launch_defect_doctor.pyw` to open the app
-without a console window. All Defect Doctor Python source, including Python launchers,
-tests (`tests/`), and the development preview (`dev/`), lives together under
-`src/portable_pipe_tools/defect_doctor/`.
-After installing this repository as a package,
-`python -m portable_pipe_tools.defect_doctor` also works.
+Conversations and drafts are readable UTF-8 JSON in `%LOCALAPPDATA%\Defect\DefectDoctor\sessions`.
+The portal key is protected with Windows DPAPI in `portal-connection.bin`. Portal chat mappings are separate for each key. New online conversations are saved locally and in the portal.
+The app restores the last window and conversation, saves via atomic replacement and prevents two writers from using one profile. A separate profile can be selected with `--data-dir` or `DEFECT_DOCTOR_DATA_DIR`.
 
-## Local use
+## Run from source
 
-- Type a message and press Enter to save it.
-- Shift+Enter inserts a new line.
-- **New session** or Ctrl+N starts a separate conversation.
-- Select a session to restore its history and draft.
-- Search matches session names and message contents. Ctrl+F focuses search.
-- Right-click a session for rename and plain-text export.
-- **Open history folder** shows the files on disk.
+The batch launcher requires Python 3.11 or newer with Tk. The client uses the standard library. From the root, run `tools\defect_doctor.bat` or launch `src/portable_pipe_tools/defect_doctor/launch_defect_doctor.pyw`. The Python package also supports `python -m portable_pipe_tools.defect_doctor` when installed.
 
-The app restores the last selected session and window position on restart.
-Drafts save after a short pause, when switching sessions, and on normal close.
-Submitted messages save immediately. An extra empty session is not created when
-the current session is already empty.
-
-## Files
-
-The default Windows folder is `%LOCALAPPDATA%\Defect\DefectDoctor`.
-Each session is a readable UTF-8 JSON file under `sessions/`.
-`preferences.json` stores the last selected session and window geometry.
-The application uses atomic file replacement, leaves unreadable history files
-untouched, and prevents two running instances from writing the same folder.
-
-Override the folder with `--data-dir "D:\My Doctor History"` or the
-`DEFECT_DOCTOR_DATA_DIR` environment variable. A separate data folder also allows
-an independent development instance without touching normal history.
-
-## Hermes integration next
-
-`src/portable_pipe_tools/defect_doctor/agent.py` defines the integration boundary:
-an `AgentClient` exposes `name`, `connected`, and `reply(messages, cancel)`.
-`reply` yields text chunks and should honor the cancellation event, use bounded
-network timeouts, and release its connection when canceled. The UI invokes it
-on a worker thread and processes results on the Tk event loop. An adapter can
-be injected into `DoctorApp` without changing the session storage or UI.
-While a response is active, session switching waits until it finishes or stops.
-Normal close preserves any reply text already displayed and cancels the worker.
-
-Choose the actual Hermes endpoint, authentication, and transport before adding
-the production adapter. Computer access needs its own bridge and local access
-controls; a text adapter alone never enables screen capture or keyboard/mouse
-input. The current **OFF** control is intentionally disabled until that bridge
-exists. No simulated AI replies or computer actions are generated by this build.
-
-## Verification
+Run the full test suite on a Windows desktop with pytest installed.
 
 ```powershell
 $env:PYTHONPATH = "src"
-python -m pytest src/portable_pipe_tools/defect_doctor/tests/test_defect_doctor.py -q
+py -3 -B -m pytest -q src/portable_pipe_tools/defect_doctor/tests
 ```
 
-The tests exercise real Tk widgets, local session restoration, drafts, failed
-writes, corrupt files, instance locking, and reply/cancellation behavior with
-injected test adapters. A working desktop/Tk display is needed for UI checks.
+To review the private staging portal when its tunnel is running, use a dedicated data directory. Production accounts and keys stay separate. Staging has no live Doctor service, so it should show **Doctor unavailable** after successful authentication.
+
+```powershell
+.\tools\defect_doctor.bat --portal http://127.0.0.1:8766 --data-dir "$env:LOCALAPPDATA\Defect\DoctorStaging"
+```
+
+## Build the per-user installer
+
+Use x64 Python 3.13 on Windows. The build stages the six application modules in a temporary folder. It includes the Python runtime and Tk, leaves profile data out of the package, and makes a Start menu shortcut.
+
+```powershell
+py -3.13 -m venv .venv-doctor
+.\.venv-doctor\Scripts\python.exe -m pip install -r build_scripts/defect_doctor/requirements.txt
+.\.venv-doctor\Scripts\python.exe build_scripts/defect_doctor/build_msi.py
+Get-FileHash -Algorithm SHA256 .\dist\doctor\*.msi
+```
+
+For each new release, increase the version in `src/portable_pipe_tools/defect_doctor/__init__.py` and keep the MSI upgrade code. Check the installed client, then update the versioned package, authenticated download path and SHA-256 test in the private portal release. Do not distribute a desktop key with the installer.

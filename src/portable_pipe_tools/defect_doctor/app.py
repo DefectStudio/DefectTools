@@ -9,11 +9,14 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
+import webbrowser
 from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from .agent import AgentClient, DisconnectedAgent
+from .credentials import delete_connection, load_connection, save_connection
+from .portal import DEFAULT_PORTAL_URL, PortalAgent, PortalError, validate_portal_url
 from .storage import InstanceLock, Message, Session, Store, default_data_dir, timestamp
 
 
@@ -70,7 +73,11 @@ class ScrollPanel(tk.Frame):
 
 
 class DoctorApp:
-    def __init__(self, root: tk.Tk, store: Store, agent: AgentClient | None = None):
+    def __init__(self, root: tk.Tk, store: Store, agent: AgentClient | None = None, *, portal_url=DEFAULT_PORTAL_URL):
+        self.portal_url = validate_portal_url(portal_url)
+        self.checking = False
+        self.sign_in_needed = False
+        self.recheck_timer = None
         self.root = root
         self.store = store
         self.agent = agent or DisconnectedAgent()
@@ -84,6 +91,15 @@ class DoctorApp:
         if not self.sessions:
             store.save(self.session)
             self.sessions.append(self.session)
+        if isinstance(self.agent, PortalAgent):
+            self.portal_url = self.agent.portal_url
+            if not self._session_matches():
+                self.session = Session(portal_profile=self.agent.profile)
+                store.save(self.session)
+                self.sessions.append(self.session)
+            elif not self.session.portal_profile:
+                self.session.portal_profile = self.agent.profile
+                store.save(self.session)
         self.events: queue.Queue[tuple[str, object]] = queue.Queue()
         self.cancel = threading.Event()
         self.busy = False
@@ -93,7 +109,7 @@ class DoctorApp:
         self.closed = False
         self.context_menu: tk.Menu | None = None
         self.search = tk.StringVar()
-        self.status = tk.StringVar(value="All conversations stay on this computer.")
+        self.status = tk.StringVar(value="Connect to Doctor to send messages. Local notes stay on this computer.")
         self.root.title("Defect Doctor")
         self.root.configure(bg=BG)
         self.root.geometry("1160x800")
@@ -113,6 +129,8 @@ class DoctorApp:
         self.root.bind("<Control-f>", lambda event: self.search_entry.focus_set())
         self.root.bind("<Escape>", lambda event: self.stop_reply() if self.busy else None)
         self._poll()
+        if isinstance(self.agent, PortalAgent):
+            self._check_connection()
         if store.warnings:
             self.root.after_idle(lambda: messagebox.showwarning(
                 "Some history could not be opened",
@@ -163,8 +181,11 @@ class DoctorApp:
         foot = tk.Frame(sidebar, bg=PANEL)
         foot.pack(side="bottom", fill="x", padx=18, pady=18)
         tk.Frame(foot, height=1, bg=BORDER).pack(fill="x", pady=(0, 16))
+        self.connection_button = button(foot, "Connect to portal", self.connection_action)
+        self.connection_button.pack(fill="x", pady=(0, 14))
         label(foot, "LOCAL HISTORY", color=GREEN, size=8, bold=True).pack(anchor="w")
-        label(foot, "Saved automatically to disk", color=MUTED, size=9).pack(anchor="w", pady=(5, 12))
+        self.history_label = label(foot, color=MUTED, size=9)
+        self.history_label.pack(anchor="w", pady=(5, 12))
         button(foot, "Open history folder", self.open_folder).pack(fill="x")
         self.session_panel = ScrollPanel(sidebar, bg=PANEL)
         self.session_panel.pack(fill="both", expand=True, padx=(10, 4))
@@ -184,15 +205,22 @@ class DoctorApp:
         self.title_label.bind("<Configure>", lambda event: self.title_label.configure(wraplength=max(250, event.width - 5)))
         tk.Frame(main, height=1, bg=BORDER).pack(fill="x")
 
-        access = tk.Frame(main, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
-        access.pack(fill="x", padx=32, pady=(20, 0))
-        access_text = tk.Frame(access, bg=PANEL)
-        access_text.pack(side="left", fill="x", expand=True, padx=16, pady=12)
-        label(access_text, "Computer access is off", size=10, bold=True).pack(anchor="w")
-        label(access_text, "Screen sharing and control will be available after the Hermes bridge is connected.",
-              size=9, color=MUTED, anchor="w", wraplength=460, justify="left").pack(anchor="w", pady=(4, 0))
-        self.access_button = button(access, "OFF", lambda: None, state="disabled")
-        self.access_button.pack(side="right", padx=16)
+        connection = tk.Frame(main, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
+        connection.pack(fill="x", padx=32, pady=(18, 0))
+        access = tk.Frame(connection, bg=PANEL)
+        access.pack(side="right", padx=(6, 14))
+        label(access, "COMPUTER ACCESS", color=MUTED, size=8, bold=True).pack(pady=(0, 4))
+        self.access_button = button(access, "OFF", lambda: None, state="disabled", pady=2)
+        self.access_button.pack()
+        self.retry_button = button(connection, "Retry", self._check_connection)
+        details = tk.Frame(connection, bg=PANEL)
+        details.pack(side="left", fill="x", expand=True, padx=16, pady=12)
+        self.connection_label = label(details, color=GREEN, size=10, bold=True)
+        self.connection_label.pack(anchor="w")
+        self.status_label = label(details, textvariable=self.status, size=9, color=MUTED,
+                                  anchor="w", justify="left", wraplength=460)
+        self.status_label.pack(fill="x", pady=(4, 0))
+        details.bind("<Configure>", lambda event: self.status_label.configure(wraplength=max(150, event.width - 4)))
 
         self.content = tk.Frame(main, bg=BG)
         self.content.pack(fill="both", expand=True, padx=32, pady=(18, 0))
@@ -230,16 +258,18 @@ class DoctorApp:
         self.composer.bind("<FocusOut>", lambda event: self.composer_border.configure(highlightbackground=BORDER))
         composer_actions = tk.Frame(self.composer_border, bg=SURFACE)
         composer_actions.pack(fill="x", padx=13, pady=(0, 11))
-        self.hint = label(composer_actions, "Enter to send  ·  Shift+Enter for a new line" if self.agent.connected
-                          else "Enter to save  ·  Shift+Enter for a new line", color=MUTED, size=9)
+        self.action_button = button(composer_actions, "Save locally", self._primary_action, primary=True, pady=5)
+        self.stop_button = button(composer_actions, "Stop waiting  ■", self.stop_reply, primary=True, pady=5)
+        self.hint = label(composer_actions, color=MUTED, size=9, anchor="w", justify="left", wraplength=370)
         self.hint.pack(side="left")
-        # Enter submits. A stop control appears only during an agent response.
-        self.stop_button = button(composer_actions, "Stop  ■", self.stop_reply, primary=True)
 
     def _build_welcome(self):
         center = tk.Frame(self.welcome, bg=BG)
         center.place(relx=.5, rely=.48, anchor="center", relwidth=.90)
-        label(center, "+", color=ACCENT, size=38).pack()
+        label(center, "+", color=ACCENT, size=32).pack()
+        label(center, "How can I help?", size=16, bold=True).pack(pady=(4, 8))
+        label(center, "Describe what happened and what you were trying to do.", color=MUTED,
+              size=10, wraplength=420, justify="center").pack()
 
     def _select_transcript(self, event=None):
         self.transcript.tag_add("sel", "1.0", "end-1c")
@@ -305,6 +335,10 @@ class DoctorApp:
         self.transcript.see("end")
 
     def _show_session(self):
+        if self.draft_timer is not None:
+            self.root.after_cancel(self.draft_timer)
+            self.draft_timer = None
+        self.composer.configure(state="normal")
         self.title_label.configure(text=self.session.title)
         self.composer.delete("1.0", "end")
         self.composer.insert("1.0", self.session.draft)
@@ -312,6 +346,7 @@ class DoctorApp:
         self.composer.edit_reset()
         self._render_sessions()
         self._render_transcript()
+        self._refresh_controls()
         self.composer.focus_set()
 
     def _draft_changed(self, event=None):
@@ -337,10 +372,16 @@ class DoctorApp:
             self.draft_timer = None
         draft = self.composer.get("1.0", "end-1c")
         old = self.session.draft
+        old_profile, old_retry = self.session.portal_profile, self.session.retry_id
+        if draft.strip() != old.strip():
+            self.session.retry_id = ""
+        if not draft.strip():
+            self.session.retry_id = ""
         self.session.draft = draft
         # Also retries an earlier failed reply save before leaving this session.
         if not self._persist(self.session):
             self.session.draft = old
+            self.session.portal_profile, self.session.retry_id = old_profile, old_retry
             return False
         return True
 
@@ -354,11 +395,11 @@ class DoctorApp:
     def new_session(self):
         if self.busy or not self._save_draft():
             return
-        if not self.session.messages and not self.session.draft:
+        if not self.session.messages and not self.session.draft and self._session_matches():
             self.search.set("")
             self.composer.focus_set()
             return
-        session = Session()
+        session = Session(portal_profile=self.agent.profile if isinstance(self.agent, PortalAgent) else "")
         if not self._persist(session):
             return
         self.session = session
@@ -371,61 +412,293 @@ class DoctorApp:
         self.submit()
         return "break"
 
-    def submit(self):
+    def _session_matches(self):
+        if not isinstance(self.agent, PortalAgent):
+            return not self.session.portal_profile and not self.session.pending_id
+        if self.session.portal_profile:
+            return self.session.portal_profile == self.agent.profile
+        if self.session.messages:
+            try:
+                return self.agent.has_chat(self.session.messages[0].id)
+            except PortalError:
+                return False
+        return not self.session.draft
+
+    def _refresh_controls(self):
+        online = isinstance(self.agent, PortalAgent)
+        ready = self.agent.connected and not self.checking
+        matches = self._session_matches()
+        pending = bool(self.session.pending_id)
+        active = self.busy or self.checking
+        self.connection_button.configure(
+            text="Checking…" if self.checking else "Sign in again" if self.sign_in_needed else
+                 "Disconnect portal" if online else "Connect to portal",
+            state="disabled" if active else "normal")
+        self.retry_button.pack_forget()
+        if online and not active and not ready and not self.sign_in_needed:
+            self.retry_button.pack(side="right", padx=(10, 0))
+        self.action_button.pack_forget()
+        if not self.busy:
+            if not matches:
+                action = "New session"
+            elif pending:
+                action = "Check reply"
+            elif self.sign_in_needed or self.checking or (online and not ready):
+                action = "Save draft"
+            else:
+                action = "Send" if ready else "Save locally"
+            self.action_button.configure(text=action, state="disabled" if pending and matches and not ready
+                                         else "normal")
+            self.action_button.pack(side="right")
+        if self.checking:
+            title, color = "Checking connection…", MUTED
+        elif self.sign_in_needed:
+            title, color = "Sign-in required", ACCENT
+        elif online and not ready:
+            title, color = "Doctor unavailable", "#ffc382"
+        elif ready:
+            title, color = "Doctor online", GREEN
+        else:
+            title, color = "Local only", MUTED
+        self.connection_label.configure(text="●  " + title, fg=color)
+        self.history_label.configure(text="Also saved on this computer" if online else "Saved on this computer")
+        self.composer.configure(state="disabled" if self.busy or pending or not matches else "normal")
         if self.busy:
-            self.stop_reply()
+            hint = "Esc to stop waiting"
+        elif not matches:
+            hint = "Saved history  ·  Start a new session to write"
+        elif pending:
+            hint = "Waiting for confirmation  ·  No automatic resend"
+        elif self.checking or self.sign_in_needed or (online and not ready):
+            hint = "Draft stays here until you send it"
+        elif ready:
+            hint = "Enter to send  ·  Shift+Enter for a new line"
+        else:
+            hint = "Enter to save  ·  Shift+Enter for a new line"
+        self.hint.configure(text=hint)
+
+    def _primary_action(self):
+        if self.busy:
             return
-        content = self.composer.get("1.0", "end-1c").strip()
+        if not self._session_matches():
+            self.new_session()
+        elif self.session.pending_id:
+            if self.agent.connected and not self.checking:
+                self._start_reply(check_only=True)
+        else:
+            self.submit()
+
+    def _check_connection(self, agent=None):
+        if self.busy or self.checking or self.closed:
+            return
+        agent = agent or self.agent
+        if not isinstance(agent, PortalAgent):
+            return
+        self._cancel_recheck()
+        self.checking = True
+        self.status.set("Checking portal access and Doctor availability…")
+        self._refresh_controls()
+        events = self.events
+
+        def work():
+            try:
+                result = agent.status()
+                if type(result.get("connected")) is not bool:
+                    raise PortalError("Could not verify Doctor’s status.", kind="offline")
+                events.put(("connection", (agent, result)))
+            except Exception as exc:
+                events.put(("connection_error", (agent, exc)))
+
+        threading.Thread(target=work, daemon=True, name="defect-doctor-connect").start()
+
+    def _cancel_recheck(self):
+        if self.recheck_timer is not None:
+            self.root.after_cancel(self.recheck_timer)
+            self.recheck_timer = None
+
+    def _schedule_recheck(self):
+        self._cancel_recheck()
+        if isinstance(self.agent, PortalAgent) and not self.sign_in_needed and not self.agent.connected:
+            self.recheck_timer = self.root.after(30000, self._check_connection)
+
+    def _unavailable(self, error):
+        self.agent.connected = False
+        self.sign_in_needed = getattr(error, "kind", "") == "auth"
+        if self.sign_in_needed:
+            self._cancel_recheck()
+            try:
+                delete_connection(self.store.directory)
+            except OSError:
+                self.status.set("Sign in again. The old key could not be removed from disk.")
+                return
+        self.status.set(str(error))
+        self._schedule_recheck()
+
+    def _connected(self, agent, result):
+        self.checking = False
+        if agent is not self.agent:
+            if not self._save_draft():
+                self._refresh_controls()
+                return
+            try:
+                save_connection(self.store.directory, agent.portal_url, agent.token)
+            except (OSError, ValueError, RuntimeError) as exc:
+                self.status.set(f"Could not save the desktop key. {exc}")
+                self._refresh_controls()
+                return
+            self.agent = agent
+            if not self._session_matches():
+                self.new_session()
+            elif not self.session.messages:
+                self.session.portal_profile = agent.profile
+                self._persist(self.session)
+        self.sign_in_needed = False
+        agent.connected = result.get("connected") is True
+        self._refresh_controls()
+        if not agent.connected:
+            self.status.set("Signed in. Doctor is unavailable. Drafts stay here until you send them.")
+            self._schedule_recheck()
+        elif not self._session_matches():
+            self.status.set("This history stays on this computer. Start a new session to chat with Doctor.")
+        elif self.session.pending_id:
+            self._start_reply(check_only=True)
+        else:
+            self.status.set("Connected through the team portal. Chat only. Computer access is off.")
+            self.composer.focus_set()
+
+    def connection_action(self):
+        if self.busy or self.checking:
+            return
+        if isinstance(self.agent, PortalAgent) and not self.sign_in_needed:
+            if not messagebox.askyesno("Disconnect Doctor", "Remove the saved key from this app? History stays on this PC. "
+                                       "You can also revoke the key in the portal.", parent=self.root):
+                return
+            if not self._save_draft():
+                return
+            try:
+                delete_connection(self.store.directory)
+            except OSError as exc:
+                messagebox.showerror("Could not disconnect", str(exc), parent=self.root)
+                return
+            self._cancel_recheck()
+            self.agent = DisconnectedAgent()
+            if self.session.messages or self.session.draft or self.session.portal_profile:
+                self.new_session()
+            self.status.set("Disconnected. New messages stay on this computer.")
+            self._refresh_controls()
+            return
+        url = self.portal_url
+        try:
+            webbrowser.open(url + "/doctor/desktop/")
+        except (OSError, webbrowser.Error):
+            pass  # The dialog also shows the address for manual sign-in.
+        token = simpledialog.askstring("Connect to Doctor", f"Create a desktop key at {url}/doctor/desktop/\n"
+                                       "Paste the key here. Never share it in a chat.", show="*", parent=self.root)
+        if token is None:
+            return
+        try:
+            agent = PortalAgent(url, token.strip(), self.store.directory)
+        except ValueError as exc:
+            messagebox.showerror("Invalid desktop key", str(exc), parent=self.root)
+            return
+        self._check_connection(agent)
+
+    def submit(self):
+        if self.busy or self.session.pending_id or not self._session_matches():
+            return
+        raw = self.composer.get("1.0", "end-1c")
+        content = raw.strip()
         if not content:
             return
-        # Keep the composer and the in-memory model intact if the write fails.
-        old_title, old_updated, old_draft = self.session.title, self.session.updated_at, self.session.draft
-        self.session.add("user", content)
-        self.session.draft = ""
-        if not self._persist(self.session):
-            self.session.messages.pop()
-            self.session.title, self.session.updated_at, self.session.draft = old_title, old_updated, old_draft
+        online = isinstance(self.agent, PortalAgent)
+        if self.checking or self.sign_in_needed or (online and not self.agent.connected):
+            if self._save_draft():
+                self.status.set("Draft saved locally. Check the connection before sending.")
             return
-        if self.draft_timer is not None:
-            self.root.after_cancel(self.draft_timer)
-            self.draft_timer = None
+        if online and (len(content) > 8000 or "\x00" in content):
+            self._save_draft()
+            self.status.set("Use up to 8,000 characters per message. Your draft is saved.")
+            return
+        if not self._save_draft():
+            return
+        session = self.session
+        old = session.title, session.updated_at, session.draft, session.retry_id
+        turn = session.add("user", content)
+        if online:
+            if session.retry_id:
+                turn.id = session.retry_id
+            session.portal_profile = self.agent.profile
+            session.pending_id = turn.id
+            session.retry_id = ""
+        session.draft = ""
+        if not self._persist(session):
+            session.messages.pop()
+            session.title, session.updated_at, session.draft, session.retry_id = old
+            session.pending_id = ""
+            return
         self.composer.delete("1.0", "end")
         self.composer.edit_modified(False)
         self.composer.edit_reset()
-        self.title_label.configure(text=self.session.title)
+        self.title_label.configure(text=session.title)
         self._render_sessions()
         self._render_transcript()
         if not self.agent.connected:
-            self.status.set("Saved locally. Hermes isn’t connected yet, so no message has been sent.")
+            self.status.set("Saved locally. Doctor is disconnected, so no message has been sent.")
             return
         self._start_reply()
 
-    def _start_reply(self):
+    def _start_reply(self, *, check_only=False):
         self.busy = True
         self.cancel = threading.Event()
         self.reply_message = None
         self.new_button.configure(state="disabled")
-        self.composer.configure(state="disabled")
-        self.stop_button.configure(text="Stop  ■")
+        self._refresh_controls()
+        self.stop_button.configure(text="Stop waiting  ■")
         self.stop_button.pack(side="right")
-        self.status.set(f"{self.agent.name} is replying…")
+        self.status.set("Checking the portal for your reply…" if check_only else f"{self.agent.name} is replying…")
         messages = tuple(Message(item.role, item.content, item.created_at, item.id) for item in self.session.messages)
-        cancel = self.cancel
+        cancel, events, agent = self.cancel, self.events, self.agent
 
         def work():
             try:
-                for delta in self.agent.reply(messages, cancel):
+                replies = (agent.reply(messages, cancel, check_only=check_only) if isinstance(agent, PortalAgent)
+                           else agent.reply(messages, cancel))
+                for delta in replies:
                     if cancel.is_set():
                         break
                     if not isinstance(delta, str):
                         raise TypeError("The agent adapter returned a non-text response.")
                     if delta:
-                        self.events.put(("chunk", delta))
-                self.events.put(("done", None))
+                        events.put(("chunk", delta))
+                events.put(("done", None))
             except Exception as exc:
-                self.events.put(("error", str(exc)))
+                events.put(("error", exc))
 
         threading.Thread(target=work, daemon=True, name="defect-doctor-agent").start()
+
+    def _portal_error(self, error):
+        delivery = getattr(error, "delivery", "unknown")
+        kind = getattr(error, "kind", "")
+        if kind in ("offline", "auth"):
+            self._unavailable(error)
+        if delivery == "unsent":
+            # Never count a rejected turn as portal history. Explicit retries keep the same ID.
+            session = self.session
+            draft = session.messages.pop()
+            session.pending_id = ""
+            session.draft = draft.content
+            session.retry_id = draft.id
+            self.composer.configure(state="normal")
+            self.composer.delete("1.0", "end")
+            self.composer.insert("1.0", session.draft)
+            self.composer.edit_modified(False)
+            self._render_transcript()
+            self.status.set(f"Not sent. {error} Your draft is saved.")
+        elif delivery == "accepted":
+            self.session.pending_id = ""
+            self.status.set(str(error))
+        else:
+            self.status.set(f"{error} Check the reply before sending again.")
 
     def _poll(self):
         if self.closed:
@@ -437,8 +710,19 @@ class DoctorApp:
                 kind, value = self.events.get_nowait()
             except queue.Empty:
                 break
-            if kind == "chunk" and not self.cancel.is_set():
+            if kind == "connection":
+                self._connected(*value)
+            elif kind == "connection_error":
+                self.checking = False
+                agent, error = value
+                if agent is self.agent:
+                    self._unavailable(error)
+                else:
+                    self.status.set(f"Could not connect. {error}")
+                self._refresh_controls()
+            elif kind == "chunk" and not self.cancel.is_set():
                 if self.reply_message is None:
+                    self.session.pending_id = ""
                     self.reply_message = self.session.add("assistant", "")
                 self.reply_message.content += str(value)
                 self.session.updated_at = timestamp()
@@ -454,18 +738,23 @@ class DoctorApp:
             self.composer.configure(state="normal")
             self.stop_button.pack_forget()
             kind, value = completed
-            saved = self._persist(self.session)
+            online = isinstance(self.agent, PortalAgent)
+            if kind == "error" and online:
+                self._portal_error(value)
+            elif kind == "error":
+                self.status.set(f"Agent connection failed: {value}. Your conversation is saved.")
+                messagebox.showerror("Agent connection failed", f"{value}\n\nYour conversation is saved.", parent=self.root)
+            elif self.cancel.is_set():
+                self.status.set("Stopped waiting. Check the reply to see whether Doctor finished." if online
+                                else "Reply stopped. The conversation is saved.")
+            elif self.reply_message is None:
+                self.status.set("No reply received. Your message is saved.")
+            else:
+                self.status.set("Reply saved in the portal and on this computer." if online
+                                else "Conversation saved on this computer.")
+            self._persist(self.session)
             self._render_sessions()
-            if saved:
-                if kind == "error":
-                    self.status.set(f"Agent connection failed: {value}. Your conversation is saved.")
-                    messagebox.showerror("Agent connection failed", f"{value}\n\nYour conversation is saved.", parent=self.root)
-                elif self.cancel.is_set():
-                    self.status.set("Reply stopped. The conversation is saved.")
-                elif self.reply_message is None:
-                    self.status.set("The agent returned an empty reply. Your message is saved.")
-                else:
-                    self.status.set("Conversation saved on this computer.")
+            self._refresh_controls()
             self.composer.focus_set()
         self.poll_timer = self.root.after(60, self._poll)
 
@@ -541,6 +830,7 @@ class DoctorApp:
             return
         self.cancel.set()
         self.closed = True
+        self._cancel_recheck()
         if self.poll_timer is not None:
             self.root.after_cancel(self.poll_timer)
         self.root.destroy()
@@ -549,7 +839,11 @@ class DoctorApp:
 def main(argv: list[str] | None = None):
     parser = argparse.ArgumentParser(description="Defect Doctor desktop chat client")
     parser.add_argument("--data-dir", type=Path, help="Override the local history directory")
+    parser.add_argument("--portal", type=validate_portal_url, default=DEFAULT_PORTAL_URL,
+                        help="Team portal origin. Use a separate data folder for staging.")
     args = parser.parse_args(argv)
+    if args.portal != DEFAULT_PORTAL_URL and not args.data_dir:
+        parser.error("Use --data-dir with a test portal to keep accounts separate.")
     if sys.platform == "win32":
         try:
             import ctypes
@@ -562,7 +856,16 @@ def main(argv: list[str] | None = None):
     try:
         store = Store(args.data_dir or default_data_dir())
         lock = InstanceLock(store.directory)
-        DoctorApp(root, store)
+        try:
+            saved_connection = load_connection(store.directory)
+        except ValueError as exc:
+            saved_connection = None
+            warning = str(exc)
+            root.after_idle(lambda: messagebox.showwarning("Portal connection needs attention", warning, parent=root))
+        agent = PortalAgent(saved_connection[0], saved_connection[1], store.directory) if saved_connection else None
+        if agent and agent.portal_url != args.portal:
+            raise RuntimeError("This folder belongs to a different portal. Select its original portal or a separate folder.")
+        DoctorApp(root, store, agent=agent, portal_url=args.portal)
         root.deiconify()
         root.mainloop()
     except (OSError, RuntimeError) as exc:

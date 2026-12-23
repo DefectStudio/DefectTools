@@ -1,0 +1,3 @@
+cx-Freeze==8.8.0
+pillow==13.0.0
+python-msilib==0.7.4

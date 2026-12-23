@@ -8,6 +8,7 @@ import tkinter as tk
 import pytest
 
 from portable_pipe_tools.defect_doctor.app import DoctorApp
+from portable_pipe_tools.defect_doctor.portal import PortalAgent
 from portable_pipe_tools.defect_doctor.storage import InstanceLock, Session, Store, default_data_dir
 
 
@@ -220,6 +221,22 @@ def test_injected_agent_replies_on_worker_thread_and_persists(app):
     assert app.session.messages[-1].content == "Hello from Hermes."
     assert app.store.load(app.session.id).messages[-1].role == "assistant"
     assert str(app.composer.cget("state")) == "normal"
+
+
+def test_portal_connection_keeps_old_local_chat_private(app, monkeypatch):
+    old = app.session
+    old.add("user", "Private note before connection")
+    app.store.save(old)
+    saved = []
+    monkeypatch.setattr("portable_pipe_tools.defect_doctor.app.save_connection", lambda *args: saved.append(args))
+    agent = PortalAgent("https://team.defect.studio", "ddt_" + "A" * 43, app.store.directory)
+    app.events.put(("connection", (agent, {"connected": True})))
+    pump_until(app.root, lambda: app.agent is agent)
+    assert app.session.id != old.id
+    assert not app.session.messages
+    assert app.store.load(old.id).messages[0].content == "Private note before connection"
+    assert str(app.connection_button.cget("text")) == "Disconnect portal"
+    assert len(saved) == 1
 
 
 def test_agent_error_preserves_user_message_and_recovers_ui(app, monkeypatch):
