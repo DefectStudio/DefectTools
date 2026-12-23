@@ -374,13 +374,18 @@ def _check_actor(template, name):
         # Absolute scale alone is safe because every tool mover is unit scale.
         if any(root.get_editor_property("absolute_" + p) for p in ("location", "rotation")):
             raise RuntimeError(name + " uses an absolute root transform; convert it to a relative transform first.")
-        if root.get_attach_parent() is not None:
-            raise RuntimeError(name + " has a template attachment outside Sequencer. Resolve it before moving the shot.")
     for component in components:
         if component.get_editor_property("absolute_location") or component.get_editor_property("absolute_rotation"):
             raise RuntimeError(name + " has a component with an absolute position/rotation. Use relative transforms before moving this shot.")
         if isinstance(component, unreal.PrimitiveComponent) and component.get_editor_property("body_instance").get_editor_property("simulate_physics"):
             raise RuntimeError(name + " simulates physics. Disable simulation before moving the shot.")
+
+
+def _warn_attachment(binding, reason):
+    unreal.log_warning(
+        f"[ShotMover] {binding.sequence.get_name()} / {binding.get_name()} "
+        f"kept its existing attachment ({reason}). No mover track added. "
+        "Check that this actor follows the shot before saving.")
 
 
 def _plan(sequence, master):
@@ -398,34 +403,47 @@ def _plan(sequence, master):
                   if isinstance(b.get_object_template(), unreal.Actor) and b != mover}
     roots, edges = [], {}
     for guid, binding in spawnables.items():
-        _check_actor(binding.get_object_template(), binding.get_name())
+        template = binding.get_object_template()
+        _check_actor(template, binding.get_name())
+        root = template.root_component
+        has_parent = root is not None and root.get_attach_parent() is not None
         tracks = _attachment_tracks(binding)
-        if mover and tracks and any(
+        # Only unparented actors may get a new track. An authored attachment
+        # remains the artist's even if its target is missing or it is muted.
+        if not tracks and not has_parent:
+            roots.append(binding)
+            continue
+        if mover and any(
                 sequence.resolve_binding_id(s.get_constraint_binding_id()) == mover
                 for track in tracks for s in track.get_sections()):
-            if len(tracks) != 1:
-                raise RuntimeError(binding.get_name() + " has additional attachment tracks alongside Shot Mover.")
+            if has_parent or len(tracks) != 1:
+                raise RuntimeError(binding.get_name() + " has additional attachments alongside Shot Mover.")
             # Fully deactivated PREVIS actors keep their tool track disabled.
             # It is still the same persistent parent in the next move session.
             _check_tool_attachment(binding, tracks[0], mover, allow_deactivated=True)
             continue
+        if has_parent:
+            _warn_attachment(binding, "template parent outside Sequencer")
+            continue
         active = [s for t in tracks if not _track_deactivated(t) for s in t.get_sections() if s.is_active()]
         if not active:
-            if tracks:
-                raise RuntimeError(binding.get_name() + " has inactive attachment tracks. Resolve them before adding a mover.")
-            roots.append(binding)
+            _warn_attachment(binding, "no active attachment section")
             continue
-        if len(active) != 1 or (active[0].has_start_frame() and active[0].get_start_frame() > sequence.get_playback_start()) or (active[0].has_end_frame() and active[0].get_end_frame() < sequence.get_playback_end()):
-            raise RuntimeError(binding.get_name() + " has timed or changing attachments. Bake them before moving this shot.")
+        if (len(active) != 1
+                or (active[0].has_start_frame() and active[0].get_start_frame() > sequence.get_playback_start())
+                or (active[0].has_end_frame() and active[0].get_end_frame() < sequence.get_playback_end())):
+            _warn_attachment(binding, "timed or changing parent")
+            continue
         section = active[0]
         target = sequence.resolve_binding_id(section.get_constraint_binding_id())
-        if not target.is_valid() or target.sequence != sequence:
-            raise RuntimeError(binding.get_name() + " attaches outside its own sequence. Resolve that attachment first.")
-        if mover and target == mover:
-            continue
-        if _guid(target) not in spawnables:
-            raise RuntimeError(binding.get_name() + " attaches to a level actor. Its whole hierarchy must be spawnable.")
-        edges[guid] = _guid(target)
+        if not target.is_valid():
+            _warn_attachment(binding, "parent binding does not resolve in this sequence")
+        elif target.sequence != sequence:
+            _warn_attachment(binding, "parent in " + target.sequence.get_name())
+        elif _guid(target) not in spawnables:
+            _warn_attachment(binding, target.get_name() + " is not a spawnable actor")
+        else:
+            edges[guid] = _guid(target)
     for guid in edges:
         seen, node = set(), guid
         while node in edges:
@@ -436,9 +454,15 @@ def _plan(sequence, master):
     return sequence, data, mover, roots
 
 
+def _needs_explicit_unbind():
+    # Since UE 5.9 BindingProxy.remove() also clears the object's references.
+    # RemoveAllBindings now requires a live possessable in the focused sequence.
+    version = unreal.SystemLibrary.get_engine_version().split(".")
+    return (int(version[0]), int(version[1])) < (5, 9)
+
+
 def _remove_binding(binding):
-    sequence = binding.sequence
-    if binding.get_object_template() is None:
+    if _needs_explicit_unbind() and binding.get_object_template() is None:
         unreal.get_editor_subsystem(unreal.LevelSequenceEditorSubsystem).remove_all_bindings(binding)
     binding.remove()
 
@@ -454,9 +478,10 @@ def _refresh_preview(unbind=()):
             # The authored transaction already captured each Sequence before
             # removing its row; defer this cleanup to the discarded preview
             # transaction so Undo restores references without reviving actors.
-            subsystem = unreal.get_editor_subsystem(unreal.LevelSequenceEditorSubsystem)
-            for binding in unbind:
-                subsystem.remove_all_bindings(binding)
+            if unbind and _needs_explicit_unbind():
+                subsystem = unreal.get_editor_subsystem(unreal.LevelSequenceEditorSubsystem)
+                for binding in unbind:
+                    subsystem.remove_all_bindings(binding)
             EDITOR.force_update()
         finally:
             preview.cancel()

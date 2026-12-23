@@ -18,7 +18,8 @@ What this does:
     - Validates that the new master shot sequence does not already exist.
     - Plans one copy per Level Sequence package under the old SubSequences folder.
     - Checks destination collisions and local links before writing any assets.
-    - Copies all versions and remaps nested links after every target exists.
+    - Skips local packages ending in _restored and omits their sections from the copy.
+    - Copies all other versions and remaps nested links after every target exists.
     - Duplicates the intact master and retargets its sections in place.
     - Preserves shared references, track layout, section timing and version choices.
     - Duplicates the old shot data asset to <new_shot_name>_Data when one exists.
@@ -294,14 +295,18 @@ def _sort_subsequence_item(item):
     return order_index, suffix_folder, asset_name
 
 
+def _is_restored_package(package):
+    # A restored file can still contain the original, unsuffixed object name.
+    return package.casefold().endswith("_restored")
+
+
 def _list_old_subsequence_assets(old_subsequence_root):
     library = unreal.EditorAssetLibrary
     if not library.does_directory_exist(old_subsequence_root):
         _log_warning(f"Old SubSequences folder does not exist: {old_subsequence_root}")
         return {}
 
-    # list_assets returns object paths. A restored package can contain both the
-    # sequence and an old-name redirector. duplicate_asset works by package here.
+    # list_assets can return multiple object paths for one package.
     sequences = {}
     seen = set()
     for asset_path in library.list_assets(old_subsequence_root, recursive=True, include_folder=False):
@@ -311,6 +316,9 @@ def _list_old_subsequence_assets(old_subsequence_root):
             _log(f"Skipping repeated object entry for package: {package}")
             continue
         seen.add(key)
+        if _is_restored_package(package):
+            _log(f"Skipping restored subsequence package: {package}")
+            continue
         asset = library.load_asset(package)
         if not asset:
             raise RuntimeError(f"Cannot inspect asset in SubSequences: {package}")
@@ -330,7 +338,7 @@ def _subsequence_links(sequence):
             for section in _get_track_sections(track):
                 target = _get_subsequence_reference(section)
                 if target:
-                    yield section, _get_package_path(target.get_path_name())
+                    yield track, section, _get_package_path(target.get_path_name())
 
 
 def _plan_subsequence_copies(master, old_root, new_root, old_shot_name, new_shot_name):
@@ -355,12 +363,18 @@ def _plan_subsequence_copies(master, old_root, new_root, old_shot_name, new_shot
 
     # An omitted local asset must not quietly become a link back to the old shot.
     prefix = old_root.rstrip("/").casefold() + "/"
+    restored_links = set()
     for parent in [master, *sources.values()]:
-        for _, path in _subsequence_links(parent):
-            if path.casefold().startswith(prefix) and path.casefold() not in plan:
+        for _, _, path in _subsequence_links(parent):
+            key = path.casefold()
+            if not key.startswith(prefix):
+                continue
+            if _is_restored_package(path):
+                restored_links.add(key)
+            elif key not in plan:
                 raise RuntimeError(f"Missing local subsequence: {parent.get_path_name()} -> {path}")
     _log(f"Planned {len(plan)} unique subsequence copies.")
-    return plan
+    return plan, restored_links
 
 
 def _duplicate_sequence(source, destination):
@@ -376,14 +390,26 @@ def _duplicate_sequence(source, destination):
     return result
 
 
-def _remap_sequence_links(source, duplicate, copies):
-    """Keep the duplicate's sections (including offsets, flags and rows) intact."""
+def _remap_sequence_links(source, duplicate, copies, restored_links):
+    """Retarget sections in place, dropping only links to local restored packages."""
     original = list(_subsequence_links(source))
     current = list(_subsequence_links(duplicate))
     if len(current) != len(original):
         raise RuntimeError(f"Subsequence count changed while duplicating {source.get_path_name()}")
 
-    for (_, source_path), (section, current_path) in zip(original, current):
+    kept = len(original)
+    for (_, _, source_path), (track, section, current_path) in zip(original, current):
+        if source_path.casefold() in restored_links:
+            if current_path.casefold() != source_path.casefold():
+                raise RuntimeError(f"Unexpected reference in {duplicate.get_path_name()}: {current_path}")
+            duplicate.modify()
+            track.modify()
+            track.remove_section(section)
+            if section in _get_track_sections(track):
+                raise RuntimeError(f"Failed to omit restored subsequence: {source_path}")
+            _log(f"Omitted restored subsequence link from copy: {source_path}")
+            kept -= 1
+            continue
         target = copies.get(source_path.casefold())
         # Assets outside this shot's SubSequences tree are deliberately shared.
         expected = _get_package_path(target.get_path_name()) if target else source_path
@@ -399,10 +425,10 @@ def _remap_sequence_links(source, duplicate, copies):
         actual = _get_subsequence_reference(section)
         if not actual or _get_package_path(actual.get_path_name()).casefold() != expected.casefold():
             raise RuntimeError(f"Subsequence reference did not stick: {source_path} -> {expected}")
-    return len(original)
+    return kept
 
 
-def _duplicate_subsequence_assets(plan):
+def _duplicate_subsequence_assets(plan, restored_links):
     copies = {}
     for key, (source, destination) in plan.items():
         if not _ensure_folder(destination.rsplit("/", 1)[0]):
@@ -411,7 +437,7 @@ def _duplicate_subsequence_assets(plan):
 
     # A sequence can reference a sibling that sorts after it, even several levels deep.
     for key, (source, destination) in plan.items():
-        _remap_sequence_links(source, copies[key], copies)
+        _remap_sequence_links(source, copies[key], copies, restored_links)
         if not unreal.EditorAssetLibrary.save_loaded_asset(copies[key]):
             raise RuntimeError(f"Failed to save duplicated subsequence: {destination}")
     return copies
@@ -593,17 +619,18 @@ def run(show_name, sequence_name, old_shot_name, new_shot_name):
             _log_error(f"Old master asset is invalid or not a Level Sequence: {old_master_sequence_path}")
             return False
 
-        plan = _plan_subsequence_copies(
+        plan, restored_links = _plan_subsequence_copies(
             old_master_sequence, old_subsequence_root, new_subsequence_root,
             sanitized_old_shot_name, sanitized_new_shot_name,
         )
         if not _ensure_folder(new_shot_folder) or not _ensure_folder(new_subsequence_root):
             return False
 
-        copies = _duplicate_subsequence_assets(plan)
+        copies = _duplicate_subsequence_assets(plan, restored_links)
         new_master_sequence = _duplicate_sequence(old_master_sequence, new_master_sequence_path)
-        links = _remap_sequence_links(old_master_sequence, new_master_sequence, copies)
-        if not links and copies:
+        links = _remap_sequence_links(old_master_sequence, new_master_sequence, copies, restored_links)
+        # A master that linked only restored versions must not pick up unrelated versions.
+        if not links and copies and not any(_subsequence_links(old_master_sequence)):
             _log_warning("Source master has no subsequence links. Adding all copied sequences.")
             _add_unlinked_subsequences(new_master_sequence, copies)
             links = len(copies)

@@ -1,4 +1,4 @@
-"""Exercise Copy Shot with the registry layout of the EVO restored camera."""
+"""Exercise Copy Shot with visible and mismatched restored packages."""
 import importlib.util
 from copy import copy
 from pathlib import Path
@@ -12,7 +12,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "Content" / "Python" / "create_du
 ROOT = "/Game/_pvplaunch/Sequences/EVO"
 OLD, NEW = "EVO_000_0020", "EVO_000_8000"
 ACTIVE = ("PREVIS_v004", "LVL_v001", "LGT_v002", "FX_v001", "ENV_v001", "CAM_v001", "ANM_v001")
-ARCHIVE = ("CAM_v001_restored", "LGT_v001", "PREVIS_v001", "PREVIS_v002", "PREVIS_v003")
+ARCHIVE = ("LGT_v001", "PREVIS_v001", "PREVIS_v002", "PREVIS_v003")
 
 
 def package(shot, suffix):
@@ -41,7 +41,13 @@ class Section:
 
 class Track:
     def __init__(self, *sections):
-        self.sections = sections
+        self.sections = list(sections)
+
+    def modify(self):
+        return True
+
+    def remove_section(self, section):
+        self.sections.remove(section)
 
     def get_sections(self):
         return self.sections
@@ -83,7 +89,7 @@ class CreateDuplicateShotTests(unittest.TestCase):
         self.listing = sorted(s.get_path_name() for s in self.children.values())
         self.folders = {ROOT, self.source.path, f"{self.source.path}/SubSequences"}
         self.library = SimpleNamespace(
-            does_asset_exist=self.assets.__contains__, load_asset=self.assets.get,
+            does_asset_exist=self.assets.__contains__, load_asset=Mock(side_effect=self.assets.get),
             does_directory_exist=self.folders.__contains__,
             make_directory=lambda folder: self.folders.add(folder) is None,
             list_assets=Mock(return_value=self.listing),
@@ -110,7 +116,7 @@ class CreateDuplicateShotTests(unittest.TestCase):
 
     def test_copies_all_packages_once_and_preserves_only_active_master_links(self):
         # Two object paths in one .uasset, as returned by EditorAssetLibrary.list_assets.
-        self.listing.append(f"{package(OLD, 'CAM_v001_restored')}.{OLD}_CAM_v001")
+        self.listing.append(f"{package(OLD, 'CAM_v001')}.{OLD}_CAM_old")
         self.listing.sort()
         self.assertTrue(self.script.run("pvplaunch", "EVO", OLD, NEW), self.ue.log_error.call_args_list)
         expected = {package(NEW, s) for s in ACTIVE + ARCHIVE}
@@ -128,6 +134,54 @@ class CreateDuplicateShotTests(unittest.TestCase):
         self.assertIs(shared.target, self.shared)
         data = self.assets[f"{ROOT}/{NEW}/{NEW}_Data"]
         data.set_editor_property.assert_any_call("EndFrame", 1278)
+
+    def test_skips_restored_packages_before_loading_even_with_old_object_names(self):
+        # The hidden ANM file lists only the unsuffixed object. CAM lists both.
+        hidden = package(OLD, "ANM_v001_restored")
+        visible = package(OLD, "CAM_v001_ReStoReD")
+        self.assets[visible] = Sequence(visible)
+        self.listing.extend([f"{hidden}.{OLD}_ANM_v001", self.assets[visible].get_path_name(),
+                             f"{visible}.{OLD}_CAM_v001", hidden])
+        self.assertTrue(self.script.run("pvplaunch", "EVO", OLD, NEW), self.ue.log_error.call_args_list)
+        for path in (hidden, visible):
+            self.assertNotIn(path, [call.args[0] for call in self.library.load_asset.call_args_list])
+            self.assertNotIn(path.replace(OLD, NEW), self.assets)
+        self.assertIn(package(NEW, "ANM_v001"), self.assets)
+        self.assertIn(package(NEW, "CAM_v001"), self.assets)
+
+    def test_custom_names_and_restored_inside_a_name_are_kept(self):
+        parent = self.children["ANM_v001"]
+        for suffix in ("ANM_artist_test", "ANM_restored_v002", "ANM_unrestored"):
+            child = Sequence(package(OLD, suffix))
+            self.assets[child.path] = child
+            self.listing.append(child.get_path_name())
+            parent.tracks.append(Track(Section(child, 5)))
+        self.assertTrue(self.script.run("pvplaunch", "EVO", OLD, NEW))
+        copied = self.assets[package(NEW, "ANM_v001")]
+        self.assertEqual([t.sections[0].target.path for t in copied.tracks],
+                         [t.sections[0].target.path.replace(OLD, NEW) for t in parent.tracks])
+
+    def test_omits_only_local_restored_links_from_duplicate_master_and_nested_sections(self):
+        restored = Sequence(package(OLD, "CAM_v001_restored"))
+        self.assets[restored.path] = restored
+        self.listing.append(restored.get_path_name())
+        self.source.tracks[0].sections.insert(0, Section(restored, 3))
+        parent = self.children["ENV_v001"]
+        parent.tracks[0].sections.insert(1, Section(restored, 6))
+        self.shared.path += "_restored"
+        self.assertTrue(self.script.run("pvplaunch", "EVO", OLD, NEW), self.ue.log_error.call_args_list)
+        active, = self.assets[f"{ROOT}/{NEW}"].tracks[0].sections
+        self.assertIs(active.target, self.assets[package(NEW, ACTIVE[0])])
+        nested, shared = self.assets[package(NEW, "ENV_v001")].tracks[0].sections
+        self.assertIs(nested.target, self.assets[package(NEW, "FX_v001")])
+        self.assertIs(shared.target, self.shared)
+        self.assertIs(self.source.tracks[0].sections[0].target, restored)
+        self.assertIs(parent.tracks[0].sections[1].target, restored)
+
+    def test_only_restored_master_link_does_not_activate_archive_versions(self):
+        self.source.tracks = [Track(Section(Sequence(package(OLD, "ANM_v001_restored")), 0))]
+        self.assertTrue(self.script.run("pvplaunch", "EVO", OLD, NEW), self.ue.log_error.call_args_list)
+        self.assertFalse(list(self.script._subsequence_links(self.assets[f"{ROOT}/{NEW}"])))
 
     def assert_copy_failed(self):
         self.assertFalse(self.script.run("pvplaunch", "EVO", OLD, NEW))
