@@ -77,7 +77,7 @@ class PortalAgent:
                      **({"Content-Type": "application/json"} if body is not None else {})},
         )
         try:
-            with self.opener.open(request, timeout=12) as response:
+            with self.opener.open(request, timeout=28 if path == "window-help/" else 12) as response:
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
         except HTTPError as exc:
             with exc:
@@ -119,6 +119,11 @@ class PortalAgent:
         if type(value.get("connected")) is not bool:
             raise PortalError("The portal did not confirm Doctor’s status.", kind="offline")
         return value
+
+    def window_help(self, payload: dict) -> dict:
+        if not self.connected or self.portal_url != DEFAULT_PORTAL_URL:
+            raise PortalError("Connect to Doctor through the team portal first.")
+        return self._request("POST", "window-help/", payload)
 
     def _chat_map(self) -> dict[str, str]:
         try:

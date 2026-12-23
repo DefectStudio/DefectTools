@@ -107,6 +107,8 @@ class DoctorApp:
         self.draft_timer = None
         self.poll_timer = None
         self.closed = False
+        self.window_help = None
+        self.window_available = False
         self.context_menu: tk.Menu | None = None
         self.search = tk.StringVar()
         self.status = tk.StringVar(value="Connect to Doctor to send messages. Local notes stay on this computer.")
@@ -210,7 +212,7 @@ class DoctorApp:
         access = tk.Frame(connection, bg=PANEL)
         access.pack(side="right", padx=(6, 14))
         label(access, "COMPUTER ACCESS", color=MUTED, size=8, bold=True).pack(pady=(0, 4))
-        self.access_button = button(access, "OFF", lambda: None, state="disabled", pady=2)
+        self.access_button = button(access, "Share window", self.open_window_help, state="disabled", pady=4)
         self.access_button.pack()
         self.retry_button = button(connection, "Retry", self._check_connection)
         details = tk.Frame(connection, bg=PANEL)
@@ -427,12 +429,43 @@ class DoctorApp:
                 return False
         return not self.session.draft
 
+    def _can_share(self):
+        return (sys.platform == "win32" and isinstance(self.agent, PortalAgent)
+                and self.agent.portal_url == DEFAULT_PORTAL_URL and self.agent.connected
+                and self.window_available and self._session_matches() and not self.session.pending_id
+                and not (self.busy or self.checking or self.closed or self.sign_in_needed))
+
+    def open_window_help(self):
+        if self.window_help is not None:
+            self.window_help.stop()
+            return
+        if not self._can_share():
+            return
+        try:
+            from .window_dialog import WindowDialog
+            from .win32_window import WindowsDriver
+        except (ImportError, OSError, AttributeError):
+            messagebox.showerror("Window help unavailable", "This PC could not load window sharing.", parent=self.root)
+            return
+
+        def ended():
+            self.window_help = None
+            self._refresh_controls()
+
+        last_question = next((message.content for message in reversed(self.session.messages)
+                              if message.role == "user"), "")
+        self.window_help = WindowDialog(self.root, self.agent, WindowsDriver(), ended, last_question=last_question)
+        self._refresh_controls()
+
     def _refresh_controls(self):
         online = isinstance(self.agent, PortalAgent)
         ready = self.agent.connected and not self.checking
         matches = self._session_matches()
         pending = bool(self.session.pending_id)
         active = self.busy or self.checking
+        sharing = self.window_help is not None
+        self.access_button.configure(text="Stop" if sharing else "Share window",
+                                     state="normal" if sharing or self._can_share() else "disabled")
         self.connection_button.configure(
             text="Checking…" if self.checking else "Sign in again" if self.sign_in_needed else
                  "Disconnect portal" if online else "Connect to portal",
@@ -557,6 +590,7 @@ class DoctorApp:
                 self._persist(self.session)
         self.sign_in_needed = False
         agent.connected = result.get("connected") is True
+        self.window_available = result.get("window_help") is True
         self._refresh_controls()
         if not agent.connected:
             self.status.set("Signed in. Doctor is unavailable. Drafts stay here until you send them.")
@@ -566,7 +600,7 @@ class DoctorApp:
         elif self.session.pending_id:
             self._start_reply(check_only=True)
         else:
-            self.status.set("Connected through the team portal. Chat only. Computer access is off.")
+            self.status.set("Connected through the team portal. No window is being shared.")
             self.composer.focus_set()
 
     def connection_action(self):
@@ -824,6 +858,8 @@ class DoctorApp:
             messagebox.showerror("Could not open history folder", str(exc), parent=self.root)
 
     def close(self):
+        if self.window_help is not None:
+            self.window_help.stop()
         if not self._save_draft():
             return
         try:
