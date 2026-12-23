@@ -43,12 +43,13 @@ def build():
     with tempfile.TemporaryDirectory(prefix="defect-doctor-msi-") as folder:
         try:
             os.chdir(folder)
-            # Freeze a clean six-module snapshot, with no sibling tools, local data or test fixtures.
+            # Freeze only Doctor modules, with no sibling tools, local data or test fixtures.
             source = Path(folder) / "src"
             app = source / "portable_pipe_tools" / "defect_doctor"
             app.mkdir(parents=True)
             (app.parent / "__init__.py").touch()
-            for module in ("__init__", "agent", "app", "credentials", "portal", "storage"):
+            for module in ("__init__", "agent", "app", "credentials", "portal", "storage",
+                           "window_dialog", "window_help", "win32_window"):
                 shutil.copyfile(APP / f"{module}.py", app / f"{module}.py")
             sys.path.insert(0, str(source))
             launcher = Path(folder) / "doctor_main.py"
@@ -56,16 +57,18 @@ def build():
             icon = Path(folder) / "Doctor.ico"
             make_icon(icon)
             files = [(LICENSE, "licenses/Python.txt"),
+                     (next(PKG.glob("pillow-*.dist-info/licenses/LICENSE")), "licenses/Pillow.txt"),
                      (next(PKG.glob("cx_freeze-*.dist-info/licenses/LICENSE.md")), "licenses/cx-Freeze.md"),
                      (Path(sys.base_prefix) / "tcl" / "tk8.6" / "license.terms", "licenses/Tk.txt")]
             setup(
                 name="Defect-Doctor", version=VERSION, author="Defect Studio",
-                description="Defect Doctor text support for Windows",
+                description="Defect Doctor support for Windows",
                 url="https://team.defect.studio/doctor/desktop/",
                 options={
                     "build_exe": {
                         "include_files": files,
-                        "excludes": ["unittest", "test", "pydoc", "pdb", "tkinter.test", "PIL", "ctypes.macholib",
+                        "includes": ["PIL.ImageTk", "PIL._imagingtk", "PIL.JpegImagePlugin"],
+                        "excludes": ["unittest", "test", "pydoc", "pdb", "tkinter.test", "ctypes.macholib",
                                      "portable_pipe_tools.defect_doctor.tests"],
                         "zip_include_packages": ["ctypes"],
                         "include_msvcr": True,

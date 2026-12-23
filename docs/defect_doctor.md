@@ -8,7 +8,19 @@
 4. Select **Connect to portal**. Name this computer on the setup page, select **Create desktop key**, and paste the one-time key into the Windows dialog. Keep it out of chat, Discord, and screenshots.
 5. Wait for **Doctor online**, type your question, and press Enter or select **Send**. Shift+Enter adds a line.
 
-The app is for text support. It cannot view the screen or control the computer. The portal keeps the Hermes service key on the server. A personal desktop key works for up to 90 days and can be revoked under **Desktop keys** in the portal. You can have five current keys. Disconnect removes the local copy. Uninstalling the application leaves your conversations in your Windows profile.
+The portal keeps the Hermes service key on the server. A personal desktop key works for up to 90 days and can be revoked under **Desktop keys** in the portal. You can have five current keys. Disconnect removes the local copy. Uninstalling the application leaves your conversations in your Windows profile.
+
+## Get help with one window
+
+Computer access starts off. On Windows, **Share window** becomes available when the paired app is online and Doctor confirms support. A chat reply or a Discord message can never start a capture or give permission.
+
+1. Open the app you need help with. Close or hide private details, including passwords, desktop keys and confidential project material. Restore the window if minimized. Doctor can capture content covered by other windows.
+2. In Defect Doctor select **Share window**, choose one window from the local list and select **Preview**. Hover to zoom. The preview stays on your PC until you send it.
+3. Type a question or choose **Use last question** to copy your most recent question into the editable field. Check the whole preview. **Send this image** sends that one image and question to Doctor through the team portal for processing by OpenAI. These requests stay out of desktop and portal chat history. Provider [data controls](https://developers.openai.com/api/docs/guides/your-data) apply.
+4. Advice is the default. To request an action, select **Ask for one click or scroll** before sending. Inspect the yellow marker and explanation. Choose **Decline** if uncertain. Each approval allows only the indicated click or one scroll notch. An additional local capture checks for changes before input. It never gets uploaded.
+5. Check what happened in the other app. Select **Preview** for another step. Press **Esc** or **Stop** to discard a pending suggestion. A preview expires after two minutes. Stopping cannot recall a sent image or undo input already delivered.
+
+There is no continuous feed, keyboard input, clipboard access, remote command execution or disk search in window help. Only visible content in the selected window can be reviewed. Apps with protected content or custom controls can block capture or ignore input. A changed window requires another preview. If a window is animated, use advice and take the step yourself. If a user needs help with Anchorpoint, ask them to show its relevant window. Direct log collection is outside this release.
 
 ## Local history and recovery
 
@@ -25,7 +37,7 @@ The app restores the last window and conversation, saves via atomic replacement 
 
 ## Run from source
 
-The batch launcher requires Python 3.11 or newer with Tk. The client uses the standard library. From the root, run `tools\defect_doctor.bat` or launch `src/portable_pipe_tools/defect_doctor/launch_defect_doctor.pyw`. The Python package also supports `python -m portable_pipe_tools.defect_doctor` when installed.
+The batch launcher requires Python 3.11 or newer with Tk. Window help also requires Pillow, included in the build requirements. From the root, run `tools\defect_doctor.bat` or launch `src/portable_pipe_tools/defect_doctor/launch_defect_doctor.pyw`. The Python package also supports `python -m portable_pipe_tools.defect_doctor` when installed.
 
 Run the full test suite on a Windows desktop with pytest installed.
 
@@ -42,7 +54,7 @@ To review the private staging portal when its tunnel is running, use a dedicated
 
 ## Build the per-user installer
 
-Use x64 Python 3.13 on Windows. The build stages the six application modules in a temporary folder. It includes the Python runtime and Tk, leaves profile data out of the package, and makes a Start menu shortcut.
+Use x64 Python 3.13 on Windows. The build stages the application modules in a temporary folder. It includes the Python runtime, Tk and Pillow, leaves profile data out of the package, and makes a Start menu shortcut.
 
 ```powershell
 py -3.13 -m venv .venv-doctor
