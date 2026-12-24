@@ -15,7 +15,6 @@ from . import anchorpoint as ap
 from . import file_access as files
 from .app import ACCENT, ACCENT_DARK, BG, BORDER, FG, FONT, GREEN, MUTED, PANEL, SURFACE, button, label
 from .file_help import MAX_GOAL, Review
-from .portal import PortalError
 
 
 def _work(events, cancel, operation, argument):
@@ -26,42 +25,72 @@ def _work(events, cancel, operation, argument):
         result = operation(argument)
     except files.FileProblem as exc:
         result = str(exc)
-    except PortalError as exc:
-        result = ("Sign in again before sharing." if exc.kind == "auth"
-                  else "Doctor couldn’t review the text. Nothing will be retried automatically.")
     except Exception:
         result = "This selection couldn’t be opened. Choose an accessible local file or folder."
     if not cancel.is_set():
         events.put(result)
 
 
-class FileDialog:
-    def __init__(self, parent, agent, ended, *, last_question="", anchorpoint=False, log_mode=None):
-        self.log_mode = log_mode
-        self.agent, self.ended = agent, ended
+class FilePrompt:
+    """An in-chat affordance. The composer stays available while the user decides."""
+
+    def __init__(self, parent, on_allow, on_decline, on_choose, *, missing=False):
+        self.frame = frame = tk.Frame(parent, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
+        frame.pack(fill="x", pady=(0, 9))
+        self.unlock = None
+        self.disclosure = label(frame, anchor="w", justify="left", wraplength=510, size=9)
+        self.disclosure.pack(fill="x", padx=12, pady=(9, 6))
+        self.disclosure.bind("<Configure>", lambda e: self.disclosure.configure(wraplength=max(160, e.width - 3)))
+        actions = tk.Frame(frame, bg=PANEL)
+        actions.pack(fill="x", padx=12, pady=(0, 9))
+        if missing:
+            self.disclosure.configure(text="I couldn’t read the current Anchorpoint log. Nothing was sent. "
+                                           "You can select another file or continue here.")
+            self.choose_button = button(actions, "Choose a file", on_choose, primary=True, pady=4)
+            self.choose_button.pack(side="left")
+        else:
+            self.disclosure.configure(text="Read ap.log once and send up to 60 filtered lines (6,000 characters) "
+                                           "to OpenAI through the team portal? Private details may remain. "
+                                           "The answer will be saved in this chat.")
+            self.allow_button = button(actions, "Allow once", on_allow, primary=True, pady=4, state="disabled")
+            self.allow_button.pack(side="left")
+            self.unlock = frame.after(500, self._enable)
+        self.decline_button = button(actions, "Not now", on_decline, pady=4)
+        self.decline_button.pack(side="left", padx=8)
+        if not missing:
+            label(actions, "Anchorpoint  ·  Read only", color=MUTED, size=9).pack(side="right")
+
+    def _enable(self):
+        self.unlock = None
+        self.allow_button.configure(state="normal")
+
+    def close(self):
+        if self.unlock:
+            self.frame.after_cancel(self.unlock)
+        self.frame.destroy()
+
+
+class FilePanel:
+    """Manual selection and local preview, embedded in the chat column."""
+
+    def __init__(self, parent, ended, *, last_question="", anchorpoint=False):
+        self.ended = ended
+        self.previewing_log = False
         self.anchorpoint, self.last_question = anchorpoint, last_question
         self.closed = False
         self.cancel, self.poll, self.review = None, None, None
         self.unlock = None
         self.folders = []
-        self.dialog = dlg = tk.Toplevel(parent, bg=BG)
-        dlg.withdraw()
-        dlg.title("Files & logs  ·  Defect Doctor")
-        dlg.transient(parent)
-        dlg.protocol("WM_DELETE_WINDOW", self.stop)
-        dlg.bind("<Escape>", self.stop)
-        self.scale = scale = max(1, dlg.winfo_fpixels("1i") / 96)
+        self.frame = dlg = tk.Frame(parent, bg=BG)
+        dlg.pack(fill="both", expand=True)
+        self.scale = max(1, dlg.winfo_fpixels("1i") / 96)
         self.fonts = {}
         self.ratio = None
-        width = min(round(820 * scale), dlg.winfo_screenwidth() - 48)
-        height = min(round((530 if log_mode == "ask" else 660) * scale), dlg.winfo_screenheight() - 86)
-        dlg.geometry(f"{width}x{height}")
-        dlg.minsize(660, 530)
         dlg.columnconfigure(0, weight=1)
         dlg.rowconfigure(1, weight=1)
         top = tk.Frame(dlg, bg=BG)
         top.grid(row=0, column=0, sticky="ew", padx=22, pady=(16, 12))
-        self.stop_button = button(top, "Close  ·  Esc", self.stop, pady=6)
+        self.stop_button = button(top, "‹  Back to chat", self.stop, pady=6)
         self.stop_button.pack(side="right")
         label(top, "Files & logs", size=16, bold=True).pack(side="left")
         self.state = label(top, color=GREEN, bold=True)
@@ -70,34 +99,21 @@ class FileDialog:
         self.body.grid(row=1, column=0, sticky="nsew", padx=22)
         self.footer = tk.Frame(dlg, bg=BG)
         self.footer.grid(row=2, column=0, sticky="ew", padx=22, pady=(12, 18))
-        if log_mode == "ask":
-            self._ask_anchorpoint()
-        elif log_mode == "direct":
-            self._read_anchorpoint()
-        else:
-            self._home()
+        self._home()
         dlg.bind("<Configure>", self._resize, add="+")
-        self._fit(width, height)
-        dlg.deiconify()
-        dlg.grab_set()
-        if log_mode == "ask":
-            self.decline_button.focus_set()
-        elif log_mode == "direct":
-            self.stop_button.focus_set()
-        else:
-            self.folder_button.focus_set()
+        self.ap_button.focus_set()
 
     def _resize(self, event):
-        if event.widget == self.dialog and not self.closed:
+        if event.widget == self.frame and not self.closed:
             self._fit(event.width, event.height)
 
     def _fit(self, width, height):
-        # Scale down point sizes only when the dialog would clip controls at high DPI.
+        # Scale down point sizes only when the panel would clip controls at high DPI.
         ratio = round(max(1, min(self.scale, width / 795, height / 615)), 2)
         if self.ratio == ratio:
             return
         self.ratio = ratio
-        pending = self.dialog.winfo_children()
+        pending = self.frame.winfo_children()
         while pending:
             widget = pending.pop()
             pending.extend(widget.winfo_children())
@@ -108,7 +124,7 @@ class FileDialog:
                 self.fonts[widget] = (face, int(size), style)
             face, points, style = self.fonts[widget]
             widget.configure(font=(face, -round(points * ratio * 96 / 72), *style))
-        style = ttk.Style(self.dialog)
+        style = ttk.Style(self.frame)
         style.configure("Doctor.Treeview", font=(FONT, -round(14 * ratio)), rowheight=round(29 * ratio))
         style.configure("Doctor.Treeview.Heading", font=(FONT, -round(12 * ratio), "bold"))
         if hasattr(self, "tree") and self.tree.winfo_exists():
@@ -117,11 +133,11 @@ class FileDialog:
 
     def _fit_page(self):
         if not self.closed:
-            self._fit(self.dialog.winfo_width(), self.dialog.winfo_height())
+            self._fit(self.frame.winfo_width(), self.frame.winfo_height())
 
     def _page(self, state):
         if self.unlock:
-            self.dialog.after_cancel(self.unlock)
+            self.frame.after_cancel(self.unlock)
             self.unlock = None
         if self.review:
             self.review.stop()
@@ -132,7 +148,7 @@ class FileDialog:
                 child.destroy()
         self.fonts = {widget: font for widget, font in self.fonts.items() if widget.winfo_exists()}
         self.ratio = None
-        self.dialog.after_idle(self._fit_page)
+        self.frame.after_idle(self._fit_page)
         self.notice = self._wrap(self.footer, "", color=MUTED, size=9)
         self.notice.pack(side="left", fill="x", expand=True, padx=(0, 8))
         return self.body
@@ -148,52 +164,8 @@ class FileDialog:
         control.pack(side="right", before=self.notice, padx=(8, 0))
         return control
 
-    def _ask_anchorpoint(self):
-        body = self._page("Permission required")
-        self._wrap(body, "Let Doctor review your Anchorpoint log?", size=15, bold=True).pack(
-            fill="x", padx=24, pady=(25, 10))
-        self._wrap(body, "Doctor suggested checking the current log for errors. Nothing has been opened.",
-                   color=MUTED).pack(fill="x", padx=24)
-        card = tk.Frame(body, bg=SURFACE)
-        card.pack(fill="x", padx=24, pady=20)
-        label(card, "ONE FILE  ·  READ ONLY", color=ACCENT, size=9, bold=True).pack(
-            anchor="w", padx=14, pady=(12, 5))
-        self.log_path = self._wrap(card, ap.LOG_PATH, bold=True)
-        self.log_path.pack(fill="x", padx=14, pady=(0, 12))
-        self.disclosure = self._wrap(
-            body, "Allow once sends up to 60 recent lines (6,000 characters) through the team portal "
-            "to OpenAI for Doctor’s review. Common secrets are filtered locally. Some personal or "
-            "project details may remain.", color=FG)
-        self.disclosure.pack(fill="x", padx=24)
-        self._wrap(body, "No folder scan. The excerpt and advice stay out of chat history.",
-                   color=MUTED).pack(fill="x", padx=24, pady=12)
-        self.notice.configure(text="Permission ends with this review.")
-        self.allow_button = self._action("Allow once", self._read_anchorpoint, primary=True)
-        self.decline_button = self._action("Not now", self.stop)
-        # Prevent a second click or keypress from the preceding action approving.
-        self.allow_button.configure(state="disabled")
-
-        def enable():
-            self.unlock = None
-            self.allow_button.configure(state="normal")
-
-        self.unlock = self.dialog.after(500, enable)
-
-    def _read_anchorpoint(self):
-        if self.closed or self.cancel or self.unlock or self.log_mode not in ("direct", "ask"):
-            return
-        self.log_mode = "reading"
-        self.anchorpoint = True
-        self._run(lambda _: ap.current_log(), None, self._submit_anchorpoint)
-
-    def _submit_anchorpoint(self, item):
-        self.review = Review(item)
-        payload = self.review.approve(ap.QUESTION, item.text)
-        self.log_mode = "sending"
-        self._run(self.agent.file_help, payload, self._answer, sending=True)
-
     def _home(self):
-        self.log_mode = None
+        self.previewing_log = False
         self.folders.clear()
         body = self._page("Only on this PC")
         self.heading = self._wrap(body, "Review Anchorpoint logs" if self.anchorpoint
@@ -229,7 +201,7 @@ class FileDialog:
         self.notice.configure(text="Nothing leaves this PC until you review the text and choose Send to Doctor.")
 
     def _preview_anchorpoint(self):
-        self.log_mode = "preview"
+        self.previewing_log = True
         self.anchorpoint = True
         self._run(lambda _: ap.current_log(), None, self._preview)
 
@@ -242,13 +214,13 @@ class FileDialog:
         self._open(Path(base) / suffix)
 
     def choose_folder(self):
-        chosen = filedialog.askdirectory(parent=self.dialog, mustexist=True, title="Choose a folder to list locally")
+        chosen = filedialog.askdirectory(parent=self.frame, mustexist=True, title="Choose a folder to list locally")
         if chosen and not self.closed:
             self._open(Path(chosen))
 
     def choose_files(self):
         chosen = filedialog.askopenfilenames(
-            parent=self.dialog, title="Choose up to 3 files to preview locally",
+            parent=self.frame, title="Choose up to 3 files to preview locally",
             filetypes=[("Logs and text", "*.log *.log.* *.out *.err *.jsonl *.txt *.md *.csv *.json *.ini "
                         "*.xml *.yaml *.yml *.toml"), ("All files", "*.*")])
         if chosen and not self.closed:
@@ -257,49 +229,35 @@ class FileDialog:
     def _open(self, path):
         self._run(files.list_folder, path, self._listed)
 
-    def stop(self, event=None):
+    def stop(self, event=None, *, submission=None):
         if self.closed:
             return
         self.closed = True
         if self.cancel:
             self.cancel.set()
         if self.poll:
-            self.dialog.after_cancel(self.poll)
+            self.frame.after_cancel(self.poll)
         if self.unlock:
-            self.dialog.after_cancel(self.unlock)
+            self.frame.after_cancel(self.unlock)
         if self.review:
             self.review.stop()
         self.folders.clear()
         self.fonts.clear()
-        self.dialog.grab_release()
-        self.dialog.destroy()
-        self.ended()
+        self.frame.destroy()
+        self.ended(submission)
 
 
-    def _run(self, operation, argument, done, *, sending=False):
+    def _run(self, operation, argument, done):
         if self.closed or self.cancel:
             return
-        if sending:
-            self.state.configure(text="Asking Doctor…")
-            if self.log_mode == "sending":
-                self.progress.configure(text="Doctor is reviewing the filtered Anchorpoint log excerpt…")
-            else:
-                self.send_button.configure(state="disabled")
-                self.back.configure(state="disabled")
-                self.goal.configure(state="disabled")
-                self.use_last.configure(state="disabled")
-                self.text.configure(state="disabled")
-            self.notice.configure(text="You can close this review. A sent request can’t be recalled.")
-        else:
-            body = self._page("Only on this PC")
-            message = ("Filtering the current Anchorpoint log…" if self.log_mode in ("reading", "preview")
-                       else "Opening your selection…")
-            self.progress = self._wrap(body, message, color=MUTED)
-            self.progress.pack(expand=True, padx=22)
-            self.notice.configure(text="No text has been sent.")
+        body = self._page("Only on this PC")
+        message = "Filtering the current Anchorpoint log…" if self.previewing_log else "Opening your selection…"
+        self.progress = self._wrap(body, message, color=MUTED)
+        self.progress.pack(expand=True, padx=22)
+        self.notice.configure(text="No text has been sent.")
         events = queue.SimpleQueue()
         self.cancel = cancel = threading.Event()
-        deadline = time.monotonic() + (34 if sending else 8)
+        deadline = time.monotonic() + 8
         threading.Thread(target=_work, args=(events, cancel, operation, argument), daemon=True,
                          name="doctor-file-review").start()
 
@@ -311,11 +269,10 @@ class FileDialog:
                 value = events.get_nowait()
             except queue.Empty:
                 if time.monotonic() < deadline:
-                    self.poll = self.dialog.after(40, poll)
+                    self.poll = self.frame.after(40, poll)
                     return
                 cancel.set()
-                value = ("Doctor timed out. Nothing will be resent." if sending else
-                         "The selection took too long to open. Choose a different location.")
+                value = "The selection took too long to open. Choose a different location."
             self.cancel = None
             try:
                 if isinstance(value, str):
@@ -323,12 +280,12 @@ class FileDialog:
                 done(value)
             except files.FileProblem as exc:
                 message = str(exc)
-                if self.log_mode in ("reading", "preview"):
+                if self.previewing_log:
                     message = "Couldn’t use the standard ap.log. Nothing was sent. Choose a file above."
                 self._back()
                 self.notice.configure(text=message, fg="#ffc382")
 
-        self.poll = self.dialog.after(40, poll)
+        self.poll = self.frame.after(40, poll)
 
     def _back(self):
         if self.folders:
@@ -372,9 +329,9 @@ class FileDialog:
             self.latest_label.pack(side="left", fill="x", expand=True, padx=10)
         table = tk.Frame(body, bg=SURFACE)
         table.pack(fill="both", expand=True, padx=16, pady=(0, 10))
-        style = ttk.Style(self.dialog)
+        style = ttk.Style(self.frame)
         style.configure("Doctor.Treeview", background=SURFACE, foreground=FG, fieldbackground=SURFACE,
-                        rowheight=max(28, int(self.dialog.winfo_fpixels("20p"))), borderwidth=0,
+                        rowheight=max(28, int(self.frame.winfo_fpixels("20p"))), borderwidth=0,
                         font=(FONT, 10))
         style.map("Doctor.Treeview", background=[("selected", ACCENT_DARK)], foreground=[("selected", ACCENT)])
         style.configure("Doctor.Treeview.Heading", background=BORDER, foreground=FG, relief="flat",
@@ -465,7 +422,7 @@ class FileDialog:
         self.text.pack(side="left", fill="both", expand=True)
 
     def _preview(self, item):
-        self.log_mode = None
+        self.previewing_log = False
         body = self._page("Private preview")
         self.review = Review(item)
         title = (f"Folder names only  ·  {item.count} items" if item.kind == "listing" else
@@ -501,10 +458,10 @@ class FileDialog:
         # The preview control can occupy the same screen position. Ignore
         # the second half of a double-click that opened this preview.
         self.send_button.configure(state="disabled")
-        self.unlock = self.dialog.after(650, self._enable_send)
+        self.unlock = self.frame.after(650, self._enable_send)
         self.back = self._action("Discard", self._back)
-        self.notice.configure(text="Send only this text and question through the portal to OpenAI. "
-                              "This review stays out of chat history.")
+        self.notice.configure(text="Send this text through the portal to OpenAI. Your question and Doctor’s "
+                              "answer will be saved in chat.")
         self.text.focus_set()
 
     def _enable_send(self):
@@ -527,21 +484,10 @@ class FileDialog:
         if self.closed or self.cancel or self.unlock or not self.review:
             return
         try:
-            payload = self.review.approve(self.goal.get(), self.text.get("1.0", "end-1c"))
+            payload = self.review.approve(self.goal.get().strip(), self.text.get("1.0", "end-1c"))
         except files.FileProblem as exc:
             self.warning.configure(text=str(exc), fg="#ffc382")
             return
-        self._run(self.agent.file_help, payload, self._answer, sending=True)
-
-    def _answer(self, result):
-        advice = self.review.receive(result)
-        body = self._page("Review complete")
-        title = "Anchorpoint  ·  Doctor’s advice" if self.log_mode == "sending" else "Doctor’s advice"
-        self._wrap(body, title, size=14, bold=True).pack(fill="x", padx=16, pady=(18, 8))
-        self._editor(body)
-        self.text.configure(font=(FONT, 11), spacing1=6, spacing3=4)
-        self.text.insert("1.0", advice)
-        self.text.configure(state="disabled")
-        self._action("Done", self.stop, primary=True)
-        self._action("Review another", self._back)
-        self.notice.configure(text="This answer won’t appear in chat history. No further access is active.")
+        # Transfer the frozen submission once and destroy all local preview widgets.
+        review, self.review = self.review, None
+        self.stop(submission=(review, payload))

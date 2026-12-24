@@ -69,7 +69,8 @@ class PortalAgent:
     def _request(self, method: str, path: str, payload: dict | None = None) -> dict:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
         sending = method == "POST" and path.endswith("/messages/")
-        unresolved = "unknown" if sending else "unsent"
+        reviewing = method == "POST" and path.startswith("chats/") and path.endswith("/file-help/")
+        unresolved = "unknown" if sending or reviewing else "unsent"
         file_capability = self.portal_url == DEFAULT_PORTAL_URL and (
             path == "status/" or (sending and self.file_review_available)
         )
@@ -79,11 +80,12 @@ class PortalAgent:
             headers={"Authorization": f"Bearer {self.token}", "Accept": "application/json",
                      "User-Agent": f"DefectDoctor/{__version__}",
                      **({"X-Doctor-File-Review": "1"} if file_capability else {}),
-                     **({"X-Doctor-Anchorpoint-Logs": "1"} if sending and file_capability else {}),
+                     **({"X-Doctor-Anchorpoint-Logs": "1", "X-Doctor-Chat-Review": "1"}
+                        if sending and file_capability else {}),
                      **({"Content-Type": "application/json"} if body is not None else {})},
         )
         try:
-            timeout = 28 if path in ("window-help/", "file-help/") else 12
+            timeout = 28 if reviewing or path in ("window-help/", "file-help/") else 12
             with self.opener.open(request, timeout=timeout) as response:
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
         except HTTPError as exc:
@@ -138,6 +140,26 @@ class PortalAgent:
         if not self.connected or self.portal_url != DEFAULT_PORTAL_URL:
             raise PortalError("Connect to Doctor through the team portal first.")
         return self._request("POST", "file-help/", payload)
+
+    def review_in_chat(self, messages: tuple[Message, ...], cancel: Event, payload: dict) -> dict:
+        """Send evidence exactly once. Recovery only fetches the ordinary chat."""
+        if not (self.connected and self.file_review_available and self.portal_url == DEFAULT_PORTAL_URL):
+            raise PortalError("Connect to Doctor through the team portal first.")
+        latest = messages[-1]
+        if latest.role != "user" or payload["request_id"] != UUID(latest.id).hex:
+            raise PortalError("Review does not match this message.")
+        if cancel.is_set():
+            raise PortalError("Review cancelled before sending.")
+        chat_id = self._lookup(messages[0].id)
+        if not chat_id:
+            if len(messages) != 1:
+                raise PortalError("Start a new conversation before reviewing a file.")
+            chat_id = self._create(latest.id)
+        prior = next((message.id for message in reversed(messages[:-1]) if message.role == "user"), "")
+        if cancel.is_set():
+            raise PortalError("Review cancelled before sending.")
+        return self._request("POST", f"chats/{chat_id}/file-help/",
+                             dict(payload, message=latest.content, after_id=prior))
 
     def _chat_map(self) -> dict[str, str]:
         try:

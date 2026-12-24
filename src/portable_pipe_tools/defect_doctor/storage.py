@@ -42,6 +42,7 @@ class Session:
     portal_profile: str = ""
     pending_id: str = ""
     retry_id: str = ""
+    pending_review: bool = False
 
     def add(self, role: str, content: str) -> Message:
         message = Message(role, content)
@@ -116,10 +117,14 @@ class Store:
             raise ValueError("Invalid portal state")
         if pending and (not messages or messages[-1].role != "user" or pending != messages[-1].id):
             raise ValueError("Invalid pending message")
+        pending_review = value.get("pending_review", False)
+        if type(pending_review) is not bool or (pending_review and not pending):
+            raise ValueError("Invalid pending review")
         if retry and (pending or str(UUID(retry)) != retry):
             raise ValueError("Invalid draft request ID")
         return Session(**{key: value[key] for key in ("id", "title", "created_at", "updated_at", "draft")},
-                       messages=messages, portal_profile=profile, pending_id=pending, retry_id=retry)
+                       messages=messages, portal_profile=profile, pending_id=pending, retry_id=retry,
+                       pending_review=pending_review)
 
     def list_sessions(self) -> list[Session]:
         sessions = []

@@ -21,7 +21,7 @@ class Review:
         self._ready = True
         self._pending = None
 
-    def approve(self, goal: str, text: str) -> dict:
+    def approve(self, goal: str, text: str, *, turn_id=None) -> dict:
         if not self._ready or self._kind not in ("listing", "excerpt"):
             raise FileProblem("Review a new selection before sending.")
         if not _text(goal, MAX_GOAL) or "\n" in goal:
@@ -31,7 +31,7 @@ class Review:
         if redact(text) != text or redact(goal) != goal:
             raise FileProblem("Remove sensitive text from the preview or question before sending.")
         self._ready = False
-        self._pending = uuid.uuid4().hex
+        self._pending = uuid.UUID(turn_id).hex if turn_id else uuid.uuid4().hex
         return {"request_id": self._pending, "kind": self._kind, "goal": goal, "text": text}
 
     def receive(self, result) -> str:

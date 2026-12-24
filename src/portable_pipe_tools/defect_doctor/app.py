@@ -13,9 +13,12 @@ import webbrowser
 from datetime import datetime
 from pathlib import Path
 from time import monotonic
+from uuid import UUID
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from . import anchorpoint
+from .file_access import FileProblem
+from .file_help import Review
 from .agent import AgentClient, DisconnectedAgent
 from .credentials import delete_connection, load_connection, save_connection
 from .portal import DEFAULT_PORTAL_URL, PortalAgent, PortalError, validate_portal_url
@@ -111,7 +114,7 @@ class DoctorApp:
         self.closed = False
         self.window_help = None
         self.window_available = False
-        self.file_dialog = None
+        self.file_dialog = self.file_prompt = None
         self.files_available = False
         self.context_menu: tk.Menu | None = None
         self.search = tk.StringVar()
@@ -133,7 +136,7 @@ class DoctorApp:
         self.search.trace_add("write", lambda *_: self._render_sessions())
         self.root.bind("<Control-n>", lambda event: self.new_session())
         self.root.bind("<Control-f>", lambda event: self.search_entry.focus_set())
-        self.root.bind("<Escape>", lambda event: self.stop_reply() if self.busy else None)
+        self.root.bind("<Escape>", self._escape)
         self._poll()
         if isinstance(self.agent, PortalAgent):
             self._check_connection()
@@ -199,7 +202,11 @@ class DoctorApp:
         self.session_panel.canvas.bind("<Button-4>", self.session_panel.wheel)
         self.session_panel.canvas.bind("<Button-5>", self.session_panel.wheel)
 
-        main = tk.Frame(self.root, bg=BG)
+        self.chat_scale = max(1, self.root.winfo_fpixels("1i") / 96)
+        self.chat_fonts = {}
+        self.chat_ratio = None
+        main = self.main = tk.Frame(self.root, bg=BG)
+        main.bind("<Configure>", self._fit_chat)
         main.pack(side="left", fill="both", expand=True)
         header = tk.Frame(main, bg=BG)
         header.pack(fill="x", padx=32, pady=(27, 20))
@@ -247,12 +254,16 @@ class DoctorApp:
         self.transcript.tag_configure("body", lmargin1=0, lmargin2=0, spacing3=18)
         self.transcript.bind("<Control-a>", self._select_transcript)
         self.transcript.bind("<Control-c>", self._copy_transcript)
+        # The inline permission row changes the available height after the
+        # reply is rendered. Keep its final question next to the buttons.
+        self.transcript.bind("<Configure>", self._fit_transcript)
 
         bottom = tk.Frame(main, bg=BG)
         # Reserve space for typing before the scrollable transcript requests
         # its natural height. Only the transcript should shrink in a short window.
         bottom.pack(side="bottom", fill="x", padx=32, pady=(10, 16))
         self.content.pack(fill="both", expand=True, padx=32, pady=(18, 0))
+        self.prompt_host = tk.Frame(bottom, bg=BG)
         self.composer_border = tk.Frame(bottom, bg=SURFACE, highlightthickness=1, highlightbackground=BORDER)
         self.composer_border.pack(fill="x")
         self.composer = tk.Text(self.composer_border, height=3, wrap="word", bg=SURFACE, fg=FG,
@@ -273,6 +284,28 @@ class DoctorApp:
         self.hint = label(composer_actions, color=MUTED, size=9, anchor="w", justify="left", wraplength=370)
         self.hint.pack(side="left", fill="x", expand=True)
         self.hint.bind("<Configure>", lambda event: self.hint.configure(wraplength=max(100, event.width - 4)))
+
+    def _fit_chat(self, event=None):
+        """Keep the composer and the last line visible on short, high-DPI displays."""
+        ratio = round(max(1, min(self.chat_scale, self.main.winfo_width() / 700,
+                                 self.main.winfo_height() / 660)), 2)
+        if self.chat_ratio == ratio and event is not None:
+            return
+        self.chat_ratio = ratio
+        self.chat_fonts = {w: spec for w, spec in self.chat_fonts.items() if w.winfo_exists()}
+        pending = self.main.winfo_children()
+        while pending:
+            widget = pending.pop()
+            pending.extend(widget.winfo_children())
+            if not isinstance(widget, (tk.Button, tk.Label, tk.Text)):
+                continue
+            if widget not in self.chat_fonts:
+                face, size, *style = widget.tk.splitlist(widget.cget("font"))
+                self.chat_fonts[widget] = (face, int(size), style)
+            face, size, style = self.chat_fonts[widget]
+            widget.configure(font=(face, -round(size * ratio * 96 / 72), *style))
+        for role in ("user", "assistant"):
+            self.transcript.tag_configure(role, font=(FONT, -round(12 * ratio), "bold"))
 
     def _build_welcome(self):
         center = tk.Frame(self.welcome, bg=BG)
@@ -343,9 +376,14 @@ class DoctorApp:
             self.transcript.insert("end", f"{who}    {time}\n", message.role)
             self.transcript.insert("end", message.content + "\n", "body")
         self.transcript.configure(state="disabled")
-        self.transcript.see("end")
+        self.transcript.yview_moveto(1.0)
+
+    def _fit_transcript(self, event=None):
+        if self.file_prompt or self.busy:
+            self.transcript.yview_moveto(1.0)
 
     def _show_session(self):
+        self._dismiss_prompt()
         self.log_topic_until = 0
         if self.draft_timer is not None:
             self.root.after_cancel(self.draft_timer)
@@ -408,6 +446,7 @@ class DoctorApp:
     def new_session(self):
         if self.busy or self.file_dialog or not self._save_draft():
             return
+        self._dismiss_prompt()
         if not self.session.messages and not self.session.draft and self._session_matches():
             self.search.set("")
             self.composer.focus_set()
@@ -453,7 +492,7 @@ class DoctorApp:
         content = self.composer.get("1.0", "end-1c").strip()
         direct = anchorpoint.requested(content, in_context=monotonic() < self.log_topic_until)
         if direct and self._can_share(files=True):
-            action, hint = "Review log", "Sends one filtered Anchorpoint log excerpt to Doctor via OpenAI."
+            action, hint = "Review log", "Sends filtered ap.log to OpenAI once. The answer stays in chat."
         elif direct:
             action, hint = "Review log", "File review unavailable. Nothing will be read."
         else:
@@ -461,23 +500,70 @@ class DoctorApp:
         self.action_button.configure(text=action)
         self.hint.configure(text=hint)
 
-    def open_file_help(self, *, log_mode=None):
+    def _escape(self, event=None):
+        if self.busy:
+            self.stop_reply()
+        elif self.file_dialog:
+            self.file_dialog.stop()
+        elif self.file_prompt:
+            self._dismiss_prompt()
+            self.composer.focus_set()
+
+    def _dismiss_prompt(self):
+        if self.file_prompt is not None:
+            self.file_prompt.close()
+            self.prompt_host.pack_forget()
+            self.file_prompt = None
+            self._fit_chat()
+
+    def _offer_log(self, *, missing=False):
+        from .file_dialog import FilePrompt
+
+        self._dismiss_prompt()
+
+        def allow():
+            if self.file_prompt is prompt and not prompt.unlock and self._can_share(files=True):
+                self._send_turn("Check my Anchorpoint log.", review="anchorpoint", keep_draft=True)
+
+        def decline():
+            self._dismiss_prompt()
+            self.status.set("Nothing was shared. Continue in chat when you’re ready.")
+            self.composer.focus_set()
+
+        prompt = FilePrompt(self.prompt_host, allow, decline, self.open_file_help, missing=missing)
+        self.file_prompt = prompt
+        self.prompt_host.pack(fill="x", before=self.composer_border)
+        self._fit_chat()
+        self.transcript.after_idle(self._fit_transcript)
+
+    def open_file_help(self):
         if not self._can_share(files=True):
             return
-        from .file_dialog import FileDialog
+        from .file_dialog import FilePanel
 
-        def ended():
+        self._dismiss_prompt()
+        # Manual selection uses the existing right-hand column. The chat is
+        # still mounted, so its draft, scroll position and text survive Back.
+        self.main.pack_forget()
+        self.new_button.configure(state="disabled")
+
+        def ended(submission):
             self.file_dialog = None
+            self.main.pack(side="left", fill="both", expand=True)
+            self.new_button.configure(state="normal")
             self._refresh_controls()
+            self.composer.focus_set()
+            if submission is not None and self._can_share(files=True):
+                self._send_turn(submission[1]["goal"], review=submission, keep_draft=True)
 
         recent = self.session.messages[-4:]
         question = next((m.content for m in reversed(recent) if m.role == "user"), "")
         is_anchorpoint = any("anchorpoint" in m.content.casefold().replace(" ", "") for m in recent)
-        self.file_dialog = FileDialog(self.root, self.agent, ended, last_question=question,
-                                      anchorpoint=is_anchorpoint, log_mode=log_mode)
+        self.file_dialog = FilePanel(self.root, ended, last_question=question, anchorpoint=is_anchorpoint)
         self._refresh_controls()
 
     def open_window_help(self):
+        self._dismiss_prompt()
         if self.window_help is not None:
             self.window_help.stop()
             return
@@ -615,6 +701,7 @@ class DoctorApp:
         self._schedule_recheck()
 
     def _connected(self, agent, result):
+        self._dismiss_prompt()
         self.log_topic_until = 0
         self.checking = False
         if agent is not self.agent:
@@ -702,53 +789,56 @@ class DoctorApp:
             self._save_draft()
             self.status.set("Use up to 8,000 characters per message. Your draft is saved.")
             return
-        # Only a fresh local submission can bypass the one-time consent dialog.
-        # Keep the command and the excerpt out of saved chat and pending retries.
+        # Only a fresh local submission can bypass the one-time consent prompt.
         if online and anchorpoint.requested(content, in_context=monotonic() < self.log_topic_until):
             if not self._can_share(files=True):
                 self.status.set("File review is unavailable. Nothing was read or sent.")
                 return
-            self.composer.delete("1.0", "end")
-            self.composer.edit_modified(False)
-            if not self._save_draft():
-                self.composer.insert("1.0", raw)
-                return
-            self.composer.edit_reset()
-            self.log_topic_until = 0
-            self.status.set("One Anchorpoint log review outside chat history.")
-            self.open_file_help(log_mode="direct")
+            self._send_turn(content, review="anchorpoint")
             return
+        self._send_turn(content)
+
+    def _send_turn(self, content, *, review=None, keep_draft=False):
+        online = isinstance(self.agent, PortalAgent)
+        self._dismiss_prompt()
         if not self._save_draft():
             return
         session = self.session
         old = session.title, session.updated_at, session.draft, session.retry_id
         turn = session.add("user", content)
         if online:
-            if session.retry_id:
+            if review is not None:
+                session.pending_review = True
+                if review != "anchorpoint":
+                    turn.id = str(UUID(review[1]["request_id"]))
+            elif session.retry_id:
                 turn.id = session.retry_id
             session.portal_profile = self.agent.profile
             session.pending_id = turn.id
             session.retry_id = ""
-        session.draft = ""
+        if not keep_draft:
+            session.draft = ""
         if not self._persist(session):
             session.messages.pop()
             session.title, session.updated_at, session.draft, session.retry_id = old
             session.pending_id = ""
+            session.pending_review = False
             return
-        self.composer.delete("1.0", "end")
-        self.composer.edit_modified(False)
-        self.composer.edit_reset()
+        if not keep_draft:
+            self.composer.delete("1.0", "end")
+            self.composer.edit_modified(False)
+            self.composer.edit_reset()
         self.title_label.configure(text=session.title)
         self._render_sessions()
         self._render_transcript()
         if not self.agent.connected:
             self.status.set("Saved locally. Doctor is disconnected, so no message has been sent.")
             return
-        self._start_reply()
+        self._start_reply(review=review)
 
-    def _start_reply(self, *, check_only=False):
+    def _start_reply(self, *, check_only=False, review=None):
         self.busy = True
-        self.fresh_reply = not check_only
+        self.fresh_reply = not check_only and review is None
         self.log_topic_until = 0
         self.cancel = threading.Event()
         self.reply_message = None
@@ -756,12 +846,19 @@ class DoctorApp:
         self._refresh_controls()
         self.stop_button.configure(text="Stop waiting  ■")
         self.stop_button.pack(side="right", before=self.hint, padx=(8, 0))
-        self.status.set("Checking the portal for your reply…" if check_only else f"{self.agent.name} is replying…")
+        if review is not None:
+            self.status.set("Reading the current Anchorpoint log…" if review == "anchorpoint"
+                            else "Doctor is reviewing your selection…")
+        else:
+            self.status.set("Checking the portal for your reply…" if check_only else f"{self.agent.name} is replying…")
         messages = tuple(Message(item.role, item.content, item.created_at, item.id) for item in self.session.messages)
         cancel, events, agent = self.cancel, self.events, self.agent
 
         def work():
             try:
+                if review is not None:
+                    self._review_turn(agent, messages, review, cancel, events)
+                    return
                 replies = (agent.reply(messages, cancel, check_only=check_only) if isinstance(agent, PortalAgent)
                            else agent.reply(messages, cancel))
                 for delta in replies:
@@ -777,11 +874,57 @@ class DoctorApp:
 
         threading.Thread(target=work, daemon=True, name="defect-doctor-agent").start()
 
+    @staticmethod
+    def _review_turn(agent, messages, submission, cancel, events):
+        # No raw evidence enters Message, Session, the UI event queue or a retry.
+        if submission == "anchorpoint":
+            try:
+                if cancel.is_set():
+                    raise FileProblem("Cancelled")
+                item = anchorpoint.current_log()
+                review = Review(item)
+                payload = review.approve(anchorpoint.QUESTION, item.text, turn_id=messages[-1].id)
+            except (FileProblem, OSError):
+                events.put(("file_missing", None))
+                return
+        else:
+            review, payload = submission
+        try:
+            if cancel.is_set():
+                raise PortalError("Cancelled before sending.")
+            events.put(("reviewing", None))
+            result = agent.review_in_chat(messages, cancel, payload)
+            try:
+                advice = review.receive(result)
+            except FileProblem:
+                raise PortalError("Could not verify this answer.", delivery="unknown") from None
+            if not cancel.is_set():
+                events.put(("chunk", advice))
+            events.put(("done", None))
+        finally:
+            review.stop()
+
+    def _discard_review_turn(self):
+        session = self.session
+        if session.pending_review and session.pending_id:
+            session.messages.pop()
+            session.pending_id = ""
+            session.pending_review = False
+            if not session.messages:
+                session.title = "New session"
+                self.title_label.configure(text=session.title)
+            self._render_transcript()
+
     def _portal_error(self, error):
         delivery = getattr(error, "delivery", "unknown")
         kind = getattr(error, "kind", "")
         if kind in ("offline", "auth"):
             self._unavailable(error)
+        if delivery == "unsent" and self.session.pending_review:
+            self._discard_review_turn()
+            self.status.set("File review cancelled. Nothing was sent." if self.cancel.is_set() else
+                            "Doctor couldn’t complete the file review. Nothing will be retried automatically.")
+            return
         if delivery == "unsent":
             # Never count a rejected turn as portal history. Explicit retries keep the same ID.
             session = self.session
@@ -796,6 +939,7 @@ class DoctorApp:
             self._render_transcript()
             self.status.set(f"Not sent. {error} Your draft is saved.")
         elif delivery == "accepted":
+            self.session.pending_review = False
             self.session.pending_id = ""
             self.status.set(str(error))
         else:
@@ -821,14 +965,17 @@ class DoctorApp:
                 else:
                     self.status.set(f"Could not connect. {error}")
                 self._refresh_controls()
+            elif kind == "reviewing" and not self.cancel.is_set():
+                self.status.set("Doctor is reviewing the text… A sent request can’t be recalled.")
             elif kind == "chunk" and not self.cancel.is_set():
                 if self.reply_message is None:
+                    self.session.pending_review = False
                     self.session.pending_id = ""
                     self.reply_message = self.session.add("assistant", "")
                 self.reply_message.content += str(value)
                 self.session.updated_at = timestamp()
                 changed = True
-            elif kind in ("done", "error"):
+            elif kind in ("done", "error", "file_missing"):
                 completed = (kind, value)
                 break
         if changed:
@@ -840,7 +987,12 @@ class DoctorApp:
             self.stop_button.pack_forget()
             kind, value = completed
             online = isinstance(self.agent, PortalAgent)
-            if kind == "error" and online:
+            if kind == "file_missing":
+                self._discard_review_turn()
+                self.status.set("No log was sent.")
+                if not self.cancel.is_set() and self._can_share(files=True):
+                    self._offer_log(missing=True)
+            elif kind == "error" and online:
                 self._portal_error(value)
             elif kind == "error":
                 self.status.set(f"Agent connection failed: {value}. Your conversation is saved.")
@@ -864,7 +1016,7 @@ class DoctorApp:
                     # One recent local turn can disambiguate "get the logs".
                     self.log_topic_until = monotonic() + 300
                 if anchorpoint.proposed(self.reply_message.content):
-                    self.open_file_help(log_mode="ask")
+                    self._offer_log()
         self.poll_timer = self.root.after(60, self._poll)
 
     def stop_reply(self):
@@ -874,7 +1026,7 @@ class DoctorApp:
             self.stop_button.configure(text="Stopping…")
 
     def session_menu(self, session: Session):
-        if self.busy:
+        if self.busy or self.file_dialog:
             return
         self.select_session(session)
         if self.session.id != session.id:
@@ -930,6 +1082,7 @@ class DoctorApp:
             messagebox.showerror("Could not open history folder", str(exc), parent=self.root)
 
     def close(self):
+        self._dismiss_prompt()
         if self.file_dialog is not None:
             self.file_dialog.stop()
         if self.window_help is not None:
